@@ -1,0 +1,12 @@
+{
+  "name": "tronclass-design-workspace",
+  "private": true,
+  "type": "module",
+  "description": "畅课 TronClass 重设计原型 + 自有网络服务层（不含任何第三方 App 代码）",
+  "scripts": {
+    "test": "node network-service.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^30.1.3"
+  }
+}

@@ -1,0 +1,8 @@
+build/
+tronclass-redesign/node_modules/
+release/*.keystore
+release/*.apk
+release/*.idsig
+*.log
+.DS_Store
+Thumbs.db

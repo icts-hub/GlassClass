@@ -1,0 +1,397 @@
+/* ============================================================================
+   GlassClass 0.14.0 — Swiss International Style × Minimalist Fine Art
+   Josef Müller-Brockmann Grid · Dieter Rams Clarity · Signal Vermilion Accent
+   High-Craft Hairline Arrows · Fluid Emphasized Shared-Axis Motion
+   ========================================================================== */
+
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --ime-bottom: 0px;
+
+  /* ---- Motion Rig Variables ---- */
+  --sp: 0;
+  --astro-deg: 0deg;
+  --nav-dir: 1;
+  --sheet-p: 0;
+
+  /* ---- Blur Tiers (Crisp Architectural Frost) ---- */
+  --blur-1: 12px;
+  --blur-2: 20px;
+  --blur-3: 28px;
+  --blur-4: 38px;
+  --sat: 120%;
+
+  /* ---- Light Edition: Swiss Gallery Paper & Signal Vermilion ---- */
+  --bg: #f6f6f3;
+  --bg-page: #f6f6f3;
+  --bg-subtle: #eeeeea;
+  --bg-pill: #e5e5e0;
+  --surface: #ffffff;
+  --ink: #111111;
+  --ink-2: #575754;
+  --ink-3: #8c8c87;
+  --line: rgba(17, 17, 17, 0.11);
+  --line-strong: rgba(17, 17, 17, 0.24);
+
+  /* Single Swiss Signal Accent: International Vermilion */
+  --brand: #e53224;
+  --brand-2: #ff4b3e;
+  --brand-soft: rgba(229, 50, 36, 0.09);
+  --brand-ink: #c92619;
+  --crimson: #e53224;
+  --danger: #d9261c;
+  --danger-soft: rgba(217, 38, 28, 0.10);
+
+  /* High-Contrast Structural Ink Block */
+  --obsidian-bg: #111111;
+  --obsidian-ink: #f6f6f3;
+  --obsidian-muted: rgba(246, 246, 243, 0.68);
+  --cta-bg: #111111;
+  --cta-ink: #ffffff;
+
+  /* Architectural Glass Surfaces */
+  --glass-bar: rgba(246, 246, 243, 0.88);
+  --glass-shard: rgba(255, 255, 255, 0.88);
+  --glass-shard-edge: rgba(17, 17, 17, 0.14);
+  --glass-dock: rgba(255, 255, 255, 0.90);
+  --glass-4: rgba(255, 255, 255, 0.97);
+  --glass-hover: rgba(17, 17, 17, 0.045);
+  --glass-sheen: rgba(255, 255, 255, 0.72);
+  --tap-glow: rgba(229, 50, 36, 0.10);
+
+  --cover-top-veil: linear-gradient(180deg, rgba(246, 246, 243, 0.10) 0%, rgba(246, 246, 243, 0.75) 100%);
+  --cover-spread-veil: linear-gradient(180deg, rgba(246, 246, 243, 0.08) 0%, rgba(246, 246, 243, 0.55) 100%);
+
+  /* Minimal Architectural Elevation */
+  --sh-1: 0 1px 3px rgba(0, 0, 0, 0.04);
+  --sh-2: 0 6px 20px rgba(0, 0, 0, 0.07);
+  --sh-3: 0 12px 32px rgba(0, 0, 0, 0.10);
+  --sh-4: 0 20px 52px rgba(0, 0, 0, 0.18);
+
+  /* Crisp Swiss Geometry */
+  --r-xl: 14px;
+  --r-lg: 10px;
+  --r-md: 8px;
+  --r-sm: 4px;
+  --r-pill: 999px;
+
+  /* Mature Emphasized Motion Curves (M3 Emphasized + Swiss Fluid Precision) */
+  --dur-fast: 150ms;
+  --dur-mid: 280ms;
+  --dur-slow: 420ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-spring: cubic-bezier(0.22, 1.06, 0.36, 1);
+
+  /* Swiss International Typography */
+  --font-serif: "Helvetica Neue", "Inter", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Helvetica Neue", "Inter", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Roboto Mono", Consolas, monospace;
+}
+
+/* ---- Dark Edition: Swiss Technical Graphite & Signal Vermilion ---- */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e0e0e;
+    --bg-page: #0e0e0e;
+    --bg-subtle: #171717;
+    --bg-pill: #222222;
+    --surface: #151515;
+    --ink: #f4f4f2;
+    --ink-2: #9b9b96;
+    --ink-3: #686863;
+    --line: rgba(255, 255, 255, 0.10);
+    --line-strong: rgba(255, 255, 255, 0.22);
+
+    --brand: #ff453a;
+    --brand-2: #ff6961;
+    --brand-soft: rgba(255, 69, 58, 0.14);
+    --brand-ink: #ff6259;
+    --crimson: #ff453a;
+    --danger: #ff453a;
+    --danger-soft: rgba(255, 69, 58, 0.16);
+
+    --obsidian-bg: #f4f4f2;
+    --obsidian-ink: #0e0e0e;
+    --obsidian-muted: rgba(14, 14, 14, 0.68);
+    --cta-bg: #f4f4f2;
+    --cta-ink: #0e0e0e;
+
+    --glass-bar: rgba(14, 14, 14, 0.88);
+    --glass-shard: rgba(22, 22, 22, 0.88);
+    --glass-shard-edge: rgba(255, 255, 255, 0.13);
+    --glass-dock: rgba(20, 20, 20, 0.92);
+    --glass-4: rgba(22, 22, 22, 0.98);
+    --glass-hover: rgba(255, 255, 255, 0.06);
+    --glass-sheen: rgba(255, 255, 255, 0.08);
+    --tap-glow: rgba(255, 69, 58, 0.14);
+
+    --sh-1: 0 1px 3px rgba(0, 0, 0, 0.35);
+    --sh-2: 0 8px 24px rgba(0, 0, 0, 0.45);
+    --sh-3: 0 14px 36px rgba(0, 0, 0, 0.60);
+    --sh-4: 0 24px 56px rgba(0, 0, 0, 0.78);
+  }
+}
+
+body[data-theme="light"] {
+  --bg: #f6f6f3; --bg-page: #f6f6f3; --bg-subtle: #eeeeea; --bg-pill: #e5e5e0; --surface: #ffffff;
+  --ink: #111111; --ink-2: #575754; --ink-3: #8c8c87;
+  --line: rgba(17, 17, 17, 0.11); --line-strong: rgba(17, 17, 17, 0.24);
+  --brand: #e53224; --brand-2: #ff4b3e; --brand-soft: rgba(229, 50, 36, 0.09); --brand-ink: #c92619;
+  --crimson: #e53224; --danger: #d9261c; --danger-soft: rgba(217, 38, 28, 0.10);
+  --obsidian-bg: #111111; --obsidian-ink: #f6f6f3; --obsidian-muted: rgba(246, 246, 243, 0.68);
+  --cta-bg: #111111; --cta-ink: #ffffff;
+  --glass-bar: rgba(246, 246, 243, 0.88); --glass-shard: rgba(255, 255, 255, 0.88);
+  --glass-shard-edge: rgba(17, 17, 17, 0.14); --glass-dock: rgba(255, 255, 255, 0.90);
+  --glass-4: rgba(255, 255, 255, 0.97); --glass-hover: rgba(17, 17, 17, 0.045);
+  --glass-sheen: rgba(255, 255, 255, 0.72); --tap-glow: rgba(229, 50, 36, 0.10);
+}
+
+body[data-theme="dark"] {
+  --bg: #0e0e0e; --bg-page: #0e0e0e; --bg-subtle: #171717; --bg-pill: #222222; --surface: #151515;
+  --ink: #f4f4f2; --ink-2: #9b9b96; --ink-3: #686863;
+  --line: rgba(255, 255, 255, 0.10); --line-strong: rgba(255, 255, 255, 0.22);
+  --brand: #ff453a; --brand-2: #ff6961; --brand-soft: rgba(255, 69, 58, 0.14); --brand-ink: #ff6259;
+  --crimson: #ff453a; --danger: #ff453a; --danger-soft: rgba(255, 69, 58, 0.16);
+  --obsidian-bg: #f4f4f2; --obsidian-ink: #0e0e0e; --obsidian-muted: rgba(14, 14, 14, 0.68);
+  --cta-bg: #f4f4f2; --cta-ink: #0e0e0e;
+  --glass-bar: rgba(14, 14, 14, 0.88); --glass-shard: rgba(22, 22, 22, 0.88);
+  --glass-shard-edge: rgba(255, 255, 255, 0.13); --glass-dock: rgba(20, 20, 20, 0.92);
+  --glass-4: rgba(22, 22, 22, 0.98); --glass-hover: rgba(255, 255, 255, 0.06);
+  --glass-sheen: rgba(255, 255, 255, 0.08); --tap-glow: rgba(255, 69, 58, 0.14);
+}
+
+/* ---- Blur Strength Modes ---- */
+body[data-blur="weak"]   { --blur-1: 4px;  --blur-2: 8px;  --blur-3: 12px; --blur-4: 18px; --sat: 105%; }
+body[data-blur="medium"] { --blur-1: 10px; --blur-2: 16px; --blur-3: 22px; --blur-4: 30px; --sat: 115%; }
+body[data-blur="strong"] { --blur-1: 14px; --blur-2: 22px; --blur-3: 30px; --blur-4: 40px; --sat: 128%; }
+
+/* ---- Clean Paper / Dark Surface (Zero Artificial Grid Clutter) ---- */
+.wallpaper {
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background-color: var(--bg);
+  background-size: cover; background-position: center;
+  transition: background-color var(--dur-slow) var(--ease), opacity var(--dur-mid) var(--ease);
+}
+.wallpaper::before { display: none; }
+.wp-none::before { opacity: 0; }
+.wp-none, .wp-aurora, .wp-mono { background-image: none; }
+.wp-ocean  { background-image: radial-gradient(560px 420px at 90% 10%, rgba(28, 92, 178, 0.09), transparent 70%); }
+.wp-forest { background-image: radial-gradient(560px 420px at 90% 10%, rgba(28, 128, 86, 0.09), transparent 70%); }
+.wp-sunset { background-image: radial-gradient(560px 420px at 90% 10%, rgba(229, 50, 36, 0.09), transparent 70%); }
+.wallpaper.wp-custom::after {
+  content: ""; position: absolute; inset: 0;
+  background: rgba(246, 246, 243, 0.62);
+}
+body.is-dark .wallpaper.wp-custom::after {
+  background: rgba(14, 14, 14, 0.68);
+}
+
+/* ---- Architectural Surface Card ---- */
+.glass-shard {
+  position: relative;
+  overflow: hidden;
+  background: var(--glass-shard);
+  -webkit-backdrop-filter: blur(var(--blur-2)) saturate(var(--sat));
+  backdrop-filter: blur(var(--blur-2)) saturate(var(--sat));
+  border: 1px solid var(--glass-shard-edge);
+  box-shadow: var(--sh-1);
+  transition: transform var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background-color var(--dur-mid) var(--ease);
+}
+
+/* ---- Subtle Kinetic Hairline Canvas ---- */
+#baroqueFx {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 32;
+  pointer-events: none;
+}
+
+/* ---- Modal Sheet, Scrim & Slide-Over Drawer ---- */
+.glass-scrim, .x-drawer-scrim {
+  position: fixed; inset: 0; z-index: 90; pointer-events: none; visibility: hidden;
+  background: rgba(0, 0, 0, 0.44);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity var(--dur-mid) var(--ease), visibility var(--dur-mid) var(--ease);
+}
+.glass-scrim[data-open="true"], .x-drawer-scrim[data-open="true"] {
+  opacity: 1; pointer-events: auto; visibility: visible;
+}
+
+.glass-modal {
+  position: fixed; left: 0; right: 0; bottom: var(--ime-bottom);
+  z-index: 95; max-width: 540px; max-height: calc(86vh - var(--ime-bottom));
+  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  margin: 0 auto;
+  padding: 12px 22px calc(24px + var(--safe-bottom));
+  border-radius: 18px 18px 0 0;
+  background: var(--glass-4);
+  -webkit-backdrop-filter: blur(var(--blur-4));
+  backdrop-filter: blur(var(--blur-4));
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  box-shadow: var(--sh-4);
+  transform: translate3d(0, 106%, 0);
+  opacity: 0; pointer-events: none;
+  transition: transform var(--dur-mid) var(--ease), opacity var(--dur-fast) var(--ease), bottom 200ms var(--ease);
+}
+.glass-modal[data-open="true"] { transform: translate3d(0, 0, 0); opacity: 1; pointer-events: auto; }
+.glass-modal.dragging { transition: none !important; }
+.glass-modal .grabber {
+  width: 40px; height: 4px; border-radius: 99px;
+  margin: 2px auto 14px; background: var(--line-strong);
+  touch-action: none;
+}
+.glass-modal h3 { margin: 0 0 14px; font: 700 18px/1.25 var(--font-sans); letter-spacing: -0.2px; }
+.glass-modal p { margin: 0 0 14px; font-size: 13.5px; color: var(--ink-2); }
+.glass-modal .sheet-actions { display: grid; gap: 10px; }
+
+.x-drawer {
+  position: fixed; top: 0; bottom: 0; left: 0; z-index: 94;
+  width: min(82vw, 300px);
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: calc(20px + var(--safe-top)) 20px calc(20px + var(--safe-bottom));
+  display: flex; flex-direction: column;
+  background: var(--glass-4);
+  -webkit-backdrop-filter: blur(var(--blur-4));
+  backdrop-filter: blur(var(--blur-4));
+  border-right: 1px solid var(--line-strong);
+  box-shadow: var(--sh-4);
+  transform: translate3d(-104%, 0, 0);
+  transition: transform var(--dur-mid) var(--ease);
+}
+.x-drawer[data-open="true"] { transform: translate3d(0, 0, 0); }
+
+.banner, .inline-retry {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 14px; margin: 12px 0; border-radius: var(--r-md);
+  font-size: 13px; color: var(--ink-2);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.inline-retry button {
+  flex: 0 0 auto; border: 0; background: var(--cta-bg); color: var(--cta-ink);
+  font: 600 12px/1 var(--font-sans); padding: 8px 14px; border-radius: var(--r-sm); cursor: pointer;
+}
+
+/* ============================================================================
+   Swiss Precision Motion Keyframes (Shared-Axis + Directional Arrow Lunge)
+   ========================================================================== */
+@keyframes shared-axis-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(calc(var(--nav-dir) * 18px), 0, 0) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ed-curtain-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes arrow-draw {
+  0%   { stroke-dashoffset: 64; opacity: 0.2; }
+  100% { stroke-dashoffset: 0; opacity: 1; }
+}
+
+@keyframes pulse-live {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50%      { transform: scale(1.65); opacity: 0.35; }
+}
+
+@keyframes check-seal-pop {
+  0%   { transform: scale(0.8); }
+  55%  { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+@keyframes counter-pulse {
+  0%   { transform: scale(1); color: var(--brand); }
+  45%  { transform: scale(1.08); color: var(--brand); }
+  100% { transform: scale(1); }
+}
+
+@keyframes splash-grid-in {
+  0%   { opacity: 0; }
+  100% { opacity: 0.16; }
+}
+
+@keyframes splash-line-draw {
+  0%   { stroke-dashoffset: 320; opacity: 0.3; }
+  100% { stroke-dashoffset: 0; opacity: 1; }
+}
+
+@keyframes splash-mask-up {
+  0%   { opacity: 0; transform: translate3d(0, 18px, 0); clip-path: inset(0 0 100% 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); clip-path: inset(0 0 0% 0); }
+}
+
+@keyframes splash-mark-in {
+  0%   { opacity: 0; transform: scale(0.86) translate3d(0, 10px, 0); }
+  100% { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+}
+
+@keyframes splash-text-in {
+  0%   { opacity: 0; transform: translate3d(0, 10px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes splash-bar-run {
+  0%   { transform: scaleX(0); }
+  100% { transform: scaleX(1); }
+}
+
+.view-enter {
+  animation: shared-axis-in 280ms var(--ease) both;
+}
+
+.ed-cascade {
+  animation: ed-curtain-in 260ms var(--ease) backwards;
+  animation-delay: calc(var(--stagger, 0) * 18ms);
+}
+
+.counter-bump {
+  animation: counter-pulse 320ms var(--ease) both;
+}
+
+/* Directional Line-Arrow Micro-Interaction */
+.sw-arrow {
+  display: inline-block;
+  width: 18px; height: 18px;
+  flex: 0 0 auto;
+  transition: transform 220ms var(--ease);
+}
+.sw-arrow path, .sw-arrow line {
+  stroke-dasharray: 64;
+  animation: arrow-draw 380ms var(--ease) both;
+}
+button:hover .sw-arrow, button:active .sw-arrow,
+.swiss-urgent:hover .sw-arrow, .swiss-urgent:active .sw-arrow,
+.launch-card:hover .sw-arrow, .launch-card:active .sw-arrow,
+.card:hover .sw-arrow, .card:active .sw-arrow {
+  transform: translate3d(4px, 0, 0);
+}
+.sw-arrow.diag { transition: transform 220ms var(--ease); }
+button:hover .sw-arrow.diag, button:active .sw-arrow.diag,
+.launch-card:hover .sw-arrow.diag, .launch-card:active .sw-arrow.diag {
+  transform: translate3d(3px, -3px, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ed-cascade, .view-enter, .counter-bump, .sw-arrow path { animation: none !important; }
+  * { transition-duration: 1ms !important; }
+}
