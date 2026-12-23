@@ -1,6 +1,7 @@
 {
   "name": "tronclass-design-workspace",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "description": "畅课 TronClass 重设计原型 + 自有网络服务层（不含任何第三方 App 代码）",
   "scripts": {

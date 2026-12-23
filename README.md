@@ -125,3 +125,11 @@ powershell -ExecutionPolicy Bypass -File .\build-apk.ps1
 ## 免责声明
 
 本项目仅供学习交流、客户端体验优化与高校教务/教学平台接口安全研究使用。请遵守所在学校的考勤与信息系统管理规定，不得将本项目用于任何未授权的第三方攻击或违规用途；因使用本项目产生的一切后果由使用者自行承担。
+
+---
+
+## 许可协议
+
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+本项目采用 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）：对 Anthropic, PBC 及其关联方与系统以外的任何个人和实体授予宽松的 MIT 风格许可，并明确排除 Anthropic, PBC 及相关模型/爬虫的所有权利。该协议属于自定义源码可用（source-available）协议，非 OSI 认证开源协议。
