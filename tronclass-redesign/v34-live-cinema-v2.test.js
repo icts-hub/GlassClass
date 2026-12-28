@@ -41,13 +41,21 @@ check('Supports cinema gestures: double-tap +/-15s & play/pause, horizontal scru
   liveJava.includes('AudioManager.STREAM_MUSIC') &&
   liveJava.includes('gestureHud'));
 
-check('Supports Dual-Camera corner PiP sub-window (muted secondary stream + tap to swap main/sub)',
+check('Supports Dual-Camera corner PiP sub-window (muted secondary stream + Z-order overlay + tap to swap main/sub)',
   liveJava.includes('buildDualCamSubWindow()') &&
   liveJava.includes('dualCamBox') &&
   liveJava.includes('dualCamVideo') &&
+  liveJava.includes('dualCamVideo.setZOrderMediaOverlay(true)') &&
   liveJava.includes('mp.setVolume(0f, 0f)') &&
   liveJava.includes('swapDualCamera()') &&
   liveJava.includes('toggleDualCamera()'));
+
+// Static crash guard: no child View may ever be added via both addWithGap() and addView()
+const gapVars = [...liveJava.matchAll(/addWithGap\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*\)/g)];
+const dupAddViews = gapVars.filter(m => new RegExp(`${m[1]}\\.addView\\(\\s*${m[2]}\\b`).test(liveJava));
+check('Zero duplicate addWithGap + addView parent-attachment crash bugs in LivePlayerActivity',
+  gapVars.length >= 6 && dupAddViews.length === 0,
+  dupAddViews.map(m => `${m[1]}.${m[2]}`).join(', '));
 
 check('Preserves system Picture-in-Picture (PiP) controls',
   liveJava.includes('enterPipMode()') &&

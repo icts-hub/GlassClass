@@ -1,11 +1,11 @@
 {
-  "versionName": "0.17.3",
-  "versionCode": 45,
-  "webVersion": "0.17.3.1",
-  "minNativeCode": 45,
+  "versionName": "0.17.4",
+  "versionCode": 46,
+  "webVersion": "0.17.4.1",
+  "minNativeCode": 46,
   "channel": "stable",
   "repo": "icts-hub/GlassClass",
   "updateFeedUrl": "https://github.com/icts-hub/GlassClass/releases/latest/download/ota-manifest.json",
   "githubApiUrl": "https://api.github.com/repos/icts-hub/GlassClass/releases/latest",
-  "releaseNotes": "v0.17.3：课堂直播与回放剧场 Cinema v2 全面重构——0ms 进入 100% 原生深色影院壳与后台静默抓流，告别白底网页闪烁；自研苹果风半透手势控台（双击±15s/横滑拖进度/左滑亮度/右滑音量/倍速/PiP）彻底取代古老系统控条；PPT+教师双机位画中画小窗一键互换；网页兜底支持视频节点满宽 Portal 抽离与等比缩放切换；竖屏下半屏内置 3 标签原生课堂工作台（课堂详情、可回跳 [mm:ss] 时间戳随记并同步随记本、本课离线课件直开伴读）。"
+  "releaseNotes": "v0.17.4 紧急热修复：修复 v0.17.3 点击课程直播时因海报按钮重复挂载视图（IllegalStateException）导致的启动闪退；同时优化双机位画中画 SurfaceView 顶层叠放（setZOrderMediaOverlay）、画中画全屏铺满比例与播控状态异常兜底。"
 }

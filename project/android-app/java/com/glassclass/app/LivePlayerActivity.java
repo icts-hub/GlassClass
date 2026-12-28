@@ -649,12 +649,11 @@ public class LivePlayerActivity extends Activity {
 
         Button goWebBtn = makePillBtn("切入网页播放");
         UiChrome.stylePill(goWebBtn, true, true);
-        addWithGap(posterActions, goWebBtn);
         goWebBtn.setOnClickListener(v -> {
             userForcedWeb = true;
             openWebFallback(!fallbackWebUrl.isEmpty() ? fallbackWebUrl : primaryUrl);
         });
-        posterActions.addView(goWebBtn);
+        addWithGap(posterActions, goWebBtn);
 
         stagePoster.addView(posterActions);
         nativeVideoBox.addView(stagePoster, new FrameLayout.LayoutParams(
@@ -671,10 +670,6 @@ public class LivePlayerActivity extends Activity {
         dualCamBox.setBackground(bg);
         dualCamBox.setClipToOutline(true);
         dualCamBox.setVisibility(View.GONE);
-
-        dualCamVideo = new VideoView(this);
-        dualCamBox.addView(dualCamVideo, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         dualCamLabel = new TextView(this);
         dualCamLabel.setText("机位 2 · 点此互换");
@@ -818,7 +813,9 @@ public class LivePlayerActivity extends Activity {
                     flashHud("快进 15 秒 ⏩");
                 } else {
                     toggleNativePlayPause();
-                    flashHud(videoView.isPlaying() ? "▶ 继续播放" : "⏸ 已暂停");
+                    boolean nowPlaying = false;
+                    try { nowPlaying = videoView.isPlaying(); } catch (Throwable ignored) { }
+                    flashHud(nowPlaying ? "▶ 继续播放" : "⏸ 已暂停");
                 }
                 return true;
             }
@@ -841,7 +838,9 @@ public class LivePlayerActivity extends Activity {
                 downY[0] = ev.getY();
                 dragMode[0] = 0;
                 pendingSeekMs[0] = -1;
-                if (videoView != null) startPosMs[0] = Math.max(0, videoView.getCurrentPosition());
+                if (videoView != null) {
+                    try { startPosMs[0] = Math.max(0, videoView.getCurrentPosition()); } catch (Throwable ignored) { startPosMs[0] = 0; }
+                }
                 WindowManager.LayoutParams lp = getWindow().getAttributes();
                 startBright[0] = lp.screenBrightness < 0 ? 0.5f : lp.screenBrightness;
                 try {
@@ -862,7 +861,8 @@ public class LivePlayerActivity extends Activity {
                     }
                 }
                 if (dragMode[0] == 1 && videoView != null) {
-                    int dur = videoView.getDuration();
+                    int dur = 0;
+                    try { dur = videoView.getDuration(); } catch (Throwable ignored) { }
                     if (dur > 0) {
                         int delta = Math.round((dx / Math.max(1, nativeVideoBox.getWidth())) * 90000f);
                         int next = Math.max(0, Math.min(dur, startPosMs[0] + delta));
@@ -1279,6 +1279,10 @@ public class LivePlayerActivity extends Activity {
     }
 
     private void addWithGap(LinearLayout row, View v) {
+        if (row == null || v == null) return;
+        if (v.getParent() instanceof ViewGroup) {
+            ((ViewGroup) v.getParent()).removeView(v);
+        }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = dp(8);
@@ -1298,21 +1302,23 @@ public class LivePlayerActivity extends Activity {
 
     private void toggleNativePlayPause() {
         if (videoView == null) return;
-        if (videoView.isPlaying()) {
-            videoView.pause();
-            if (dualCamEnabled && dualCamVideo != null) {
-                try { dualCamVideo.pause(); } catch (Throwable ignored) { }
+        try {
+            if (videoView.isPlaying()) {
+                videoView.pause();
+                if (dualCamEnabled && dualCamVideo != null) {
+                    try { dualCamVideo.pause(); } catch (Throwable ignored) { }
+                }
+                if (playPauseBtn != null) playPauseBtn.setText("播放");
+                if (ovPlayBtn != null) ovPlayBtn.setText("▶");
+            } else {
+                videoView.start();
+                if (dualCamEnabled && dualCamVideo != null) {
+                    try { dualCamVideo.start(); } catch (Throwable ignored) { }
+                }
+                if (playPauseBtn != null) playPauseBtn.setText("暂停");
+                if (ovPlayBtn != null) ovPlayBtn.setText("⏸");
             }
-            if (playPauseBtn != null) playPauseBtn.setText("播放");
-            if (ovPlayBtn != null) ovPlayBtn.setText("▶");
-        } else {
-            videoView.start();
-            if (dualCamEnabled && dualCamVideo != null) {
-                try { dualCamVideo.start(); } catch (Throwable ignored) { }
-            }
-            if (playPauseBtn != null) playPauseBtn.setText("暂停");
-            if (ovPlayBtn != null) ovPlayBtn.setText("⏸");
-        }
+        } catch (Throwable ignored) { }
     }
 
     private void seekRelative(int deltaMs) {
@@ -1364,14 +1370,22 @@ public class LivePlayerActivity extends Activity {
     }
 
     private void startDualCam(int idx) {
-        if (dualCamBox == null || dualCamVideo == null || idx < 0 || idx >= detectedStreams.size()) return;
+        if (dualCamBox == null || idx < 0 || idx >= detectedStreams.size()) return;
         String url = detectedStreams.get(idx)[0];
         String lbl = detectedStreams.get(idx)[1];
         dualCamLabel.setText(lbl + " · 点此互换");
         dualCamBox.setVisibility(View.VISIBLE);
         dualCamBox.bringToFront();
         try {
-            dualCamVideo.stopPlayback();
+            if (dualCamVideo != null) {
+                try { dualCamVideo.stopPlayback(); } catch (Throwable ignored) { }
+                dualCamBox.removeView(dualCamVideo);
+                dualCamVideo = null;
+            }
+            dualCamVideo = new VideoView(this);
+            dualCamVideo.setZOrderMediaOverlay(true);
+            dualCamBox.addView(dualCamVideo, 0, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             dualCamVideo.setOnPreparedListener(mp -> {
                 try {
                     mp.setVolume(0f, 0f); // 小窗静音，主屏发声，绝不回音
@@ -1389,6 +1403,8 @@ public class LivePlayerActivity extends Activity {
     private void stopDualCam() {
         if (dualCamVideo != null) {
             try { dualCamVideo.stopPlayback(); } catch (Throwable ignored) { }
+            if (dualCamBox != null) dualCamBox.removeView(dualCamVideo);
+            dualCamVideo = null;
         }
         if (dualCamBox != null) dualCamBox.setVisibility(View.GONE);
     }
@@ -2032,9 +2048,14 @@ public class LivePlayerActivity extends Activity {
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         inPipMode = isInPictureInPictureMode;
-        if (topBar != null) topBar.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
-        if (workbenchSegBar != null) workbenchSegBar.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
-        if (workbenchBody != null) workbenchBody.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
+        if (topBar != null) topBar.setVisibility(isInPictureInPictureMode ? View.GONE : (isNativeFullscreen ? View.GONE : View.VISIBLE));
+        if (workbenchSegBar != null) workbenchSegBar.setVisibility(isInPictureInPictureMode ? View.GONE : (isNativeFullscreen ? View.GONE : View.VISIBLE));
+        if (workbenchBody != null) workbenchBody.setVisibility(isInPictureInPictureMode ? View.GONE : (isNativeFullscreen ? View.GONE : View.VISIBLE));
+        if (nativeVideoBox != null) {
+            nativeVideoBox.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (isInPictureInPictureMode || isNativeFullscreen) ? ViewGroup.LayoutParams.MATCH_PARENT : calc169Height()));
+        }
         if (cinemaOverlay != null) cinemaOverlay.setVisibility(isInPictureInPictureMode ? View.GONE : (overlayVisible ? View.VISIBLE : View.GONE));
         if (dualCamBox != null && dualCamEnabled) dualCamBox.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
         if (webStatusBar != null) {

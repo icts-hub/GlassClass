@@ -3684,7 +3684,7 @@
       return false;
     }).slice(0, 30).map(function (n) {
       var parsed = parseStampToSec((n.body || '') + ' ' + (n.title || ''));
-      var cleanBody = String(n.body || n.title || '').replace(/^#课堂回放\s*(?:\[\d{1,2}:\d{2}(?::\d{2})?\])?\s*/i, '').trim();
+      var cleanBody = String(n.body || n.title || '').replace(/^#课堂回放\s*(?:\[\d{1,2}:\d{2}(?::\d{2})?\])?\s*/i, '').trim().slice(0, 240);
       return {
         timeSec: parsed.timeSec,
         stamp: parsed.stamp,
