@@ -2212,6 +2212,49 @@ body[data-font-scale="comfort"] .note-card p { font-size: 15.5px; line-height: 1
 .err-boundary-msg { margin: 0 0 12px; font-size: 12.5px; color: var(--ink-2); font-family: var(--aui-font-mono); word-break: break-all; }
 .err-boundary-actions { display: flex; gap: 8px; }
 
+/* Home Minimalist OTA Pill, Calm DDL Urgency Bar, Empty Timetable Slot & Exam Desk */
+.home-ota-pill {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 12px; margin-bottom: 12px; border-radius: 999px;
+  background: var(--aui-surface); border: 1px solid var(--sep);
+  box-shadow: var(--sh-card);
+}
+.home-ota-main {
+  display: inline-flex; align-items: center; gap: 8px; flex: 1; text-align: left;
+  font-size: 12.5px; color: var(--ink); font-weight: 500;
+}
+.home-ota-close {
+  width: 24px; height: 24px; border-radius: 50%; background: var(--fill);
+  color: var(--ink-3); font-size: 14px; line-height: 1; flex-shrink: 0;
+}
+.asg-calm-bar {
+  display: flex; align-items: center; gap: 8px; padding: 9px 13px; margin-bottom: 10px;
+  border-radius: 12px; background: var(--fill); color: var(--ink-2); font-size: 12.5px; font-weight: 500;
+}
+.asg-calm-bar.is-critical { background: var(--danger-soft, rgba(201,52,43,.10)); color: var(--danger-ink); }
+.asg-calm-bar.is-critical .ctx-dot { background: var(--danger); }
+.asg-calm-bar.is-soon { background: var(--orange-soft); color: var(--orange-ink); }
+.asg-calm-bar.is-soon .ctx-dot { background: var(--orange); }
+.asg-calm-bar.is-calm .ctx-dot { background: var(--green); }
+.asg-urg-critical { box-shadow: inset 3px 0 0 var(--danger); }
+.asg-urg-soon { box-shadow: inset 3px 0 0 var(--orange); }
+.tt-empty-cell {
+  background: transparent; border: none; border-radius: 8px; cursor: pointer;
+  transition: background 140ms ease;
+}
+.tt-empty-cell:active { background: var(--brand-soft); }
+.exam-desk-hero {
+  background: var(--aui-surface); border: 1px solid var(--sep); border-radius: var(--r-card);
+  padding: 18px; margin-bottom: 14px; box-shadow: var(--sh-card);
+  border-left: 4px solid var(--danger);
+}
+.exam-desk-hero h2 { margin: 4px 0 6px; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+.exam-desk-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.copy-room-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px;
+  background: var(--brand-soft); color: var(--aui-primary); font-size: 12.5px; font-weight: 600;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;

@@ -1,11 +1,11 @@
 {
-  "versionName": "0.17.1",
-  "versionCode": 43,
-  "webVersion": "0.17.1.1",
-  "minNativeCode": 43,
+  "versionName": "0.17.2",
+  "versionCode": 44,
+  "webVersion": "0.17.2.1",
+  "minNativeCode": 44,
   "channel": "stable",
   "repo": "icts-hub/GlassClass",
   "updateFeedUrl": "https://github.com/icts-hub/GlassClass/releases/latest/download/ota-manifest.json",
   "githubApiUrl": "https://api.github.com/repos/icts-hub/GlassClass/releases/latest",
-  "releaseNotes": "v0.17.1：魅族 Flyme 12.7 实况胶囊展开详情卡片（含课程/教室/教师/时间节次/进度条与一键签到）、自动跳过课程设计/实习等全天实践课持续提示、PDF 懒渲染防 OOM 与 .xlsx 表格解析、课堂直播原生画中画 PiP、电脑局域网快传直交作业、魅族超声波指纹无感续期、OTA RSA-2048 离线验签、IndexedDB 媒体分层与情境自适应首页。"
+  "releaseNotes": "v0.17.2：实况胶囊 1 步直达本课课件/单科复习台、魅族 21 单手底栏长按快捷指令、课表空白格轻点添课与自动定位当前时段、首页 30 秒实时焦点倒计时与克制 OTA 微提示条、作业 DDL 紧急色温与减压态势摘要、下拉刷新 mEngine 临界滴答触感，以及考试周单科一站式复习台。"
 }

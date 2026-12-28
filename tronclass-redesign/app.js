@@ -350,6 +350,7 @@
     course:        { title: '课程详情',   back: { to: 'courses', label: '课程' } },
     grades:        { title: '成绩与 GPA', back: { to: 'home', label: '今日' } },
     sprint:        { title: '期末冲刺',   back: { to: 'home', label: '今日' } },
+    exam_desk:     { title: '单科复习台', back: { to: 'sprint', label: '冲刺' } },
     freerooms:     { title: '空教室',     back: { to: 'timetable', label: '课表' } },
     notes:         { title: '随记',       back: null },
     resources:     { title: '资源库',   back: { to: 'home', label: '今日' } },
@@ -4312,6 +4313,45 @@
     TT.week = 1; render(); toast('已退出演示沙盒');
   }
 
+  function buildHomeOtaPill() {
+    var r = OTA && OTA.result;
+    if (!r || (!r.apkAvailable && !r.webAvailable)) return '';
+    var rem = r.remote || {};
+    var targetVer = r.updateKind === 'web'
+      ? String(rem.webVersion || '')
+      : ('v' + String(rem.versionName || ''));
+    if (!targetVer) return '';
+    try {
+      if (storage.getItem('glassclass.ota.dismissed') === targetVer) return '';
+    } catch (e) { }
+    var actLabel = r.updateKind === 'web' ? '2 秒热更新' : '立即更新';
+    return '<div class="home-ota-pill" id="homeOtaPill">' +
+      '<button type="button" class="home-ota-main" data-act="open-ota-from-home">' +
+        '<span class="ota-dot"></span>' +
+        '<span>发现新版本 <b>' + esc(targetVer) + '</b> · ' + actLabel + '</span>' +
+      '</button>' +
+      '<button type="button" class="home-ota-close" data-act="dismiss-ota-pill" data-ver="' + esc(targetVer) + '" aria-label="暂不提示">×</button>' +
+    '</div>';
+  }
+
+  function refreshHomeCtxHeroInPlace() {
+    if (page !== 'home') return;
+    var wrap = document.getElementById('homeCtxHeroWrap');
+    if (!wrap) return;
+    var openWork = workItems().filter(function (w) { return !w.done; });
+    wrap.innerHTML = (window.GC && window.GC.ErrorBoundary)
+      ? window.GC.ErrorBoundary.safeRenderHtml('今日焦点舞台', function () { return buildContextualHero(openWork); })
+      : buildContextualHero(openWork);
+  }
+
+  function startLiveHeroTicker() {
+    if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) return;
+    setInterval(function () {
+      if (document.hidden || page !== 'home') return;
+      refreshHomeCtxHeroInPlace();
+    }, 30000);
+  }
+
   function pageHome() {
     var tt = readTimetable();
     var ttWeek = tt ? (TT.week || liveCurrentWeek(tt)) : 1;
@@ -4438,11 +4478,12 @@
       : buildContextualHero(openWork);
     return coverBanner +
       pageHead('今日', todayLabel() + ' · 第 ' + ttWeek + ' 周', null, true) +
+      buildHomeOtaPill() +
       sandboxBar +
       offlineBanner +
       diffBar +
       onboardingCard +
-      ctxHeroHtml +
+      '<div id="homeCtxHeroWrap">' + ctxHeroHtml + '</div>' +
       quickGrid +
       buildContinueReadingCard() +
       rollcallBlock(true) +
@@ -4590,6 +4631,19 @@
         var en = Math.max(st, Math.min(periods, ex.end || st));
         dayItems.push({ kind: 'exam', start: st, end: en, raw: ex });
       });
+      var occupied = {};
+      dayItems.forEach(function (ev) {
+        for (var pp = ev.start; pp <= ev.end; pp++) occupied[pp] = true;
+      });
+      for (var ep = 1; ep <= periods; ep++) {
+        if (occupied[ep]) continue;
+        var epEnd = ep;
+        if (ep % 2 === 1 && ep + 1 <= periods && !occupied[ep + 1]) epEnd = ep + 1;
+        out += '<button type="button" class="tt-empty-cell" data-act="tt-add-slot" data-weekday="' + d +
+          '" data-start="' + ep + '" data-end="' + epEnd + '" aria-label="在' + labels[d - 1] + '第' + ep + '节添加日程" ' +
+          'style="grid-column:' + (di + 2) + ';grid-row:' + (ep + 1) + '/' + (epEnd + 2) + '"></button>';
+        ep = epEnd;
+      }
       var clusters = layoutTimetableDay(dayItems);
       clusters.forEach(function (cl, ci) {
         visible += cl.items.length;
@@ -4766,9 +4820,47 @@
   /* ==========================================================================
      Pages: 3. Assignments (Progress Ring + Reminders) & 4. Todos
      ========================================================================== */
+  function ddlUrgencyTier(item, nowMs) {
+    if (!item || item.done) return 'done';
+    if (!item.dueAt) return 'calm';
+    var ts = new Date(item.dueAt).getTime();
+    if (isNaN(ts)) return 'calm';
+    var diffH = (ts - (nowMs || Date.now())) / 3600000;
+    if (diffH <= 6) return 'critical';
+    if (diffH <= 24) return 'soon';
+    if (diffH <= 72) return 'normal';
+    return 'calm';
+  }
+
+  function buildAsgCalmSummary(items, nowMs) {
+    var open = (items || []).filter(function (i) { return i && !i.done; });
+    if (!open.length) return { tier: 'calm', text: '所有作业与待办均已清空，保持轻松节奏' };
+    var now = nowMs || Date.now();
+    var crit = 0, soon = 0, mid = 0;
+    open.forEach(function (it) {
+      var u = ddlUrgencyTier(it, now);
+      if (u === 'critical') crit++;
+      else if (u === 'soon') soon++;
+      else if (u === 'normal') mid++;
+    });
+    if (crit > 0) {
+      var rest = open.length - crit;
+      return { tier: 'critical', text: '6 小时内有 ' + crit + ' 项急交任务' + (rest > 0 ? ('，其余 ' + rest + ' 项时间充裕') : '，优先搞定即可') };
+    }
+    if (soon > 0) {
+      var rest2 = open.length - soon;
+      return { tier: 'soon', text: '24 小时内有 ' + soon + ' 项待交' + (rest2 > 0 ? ('，其余 ' + rest2 + ' 项都在明天之后') : '') };
+    }
+    if (mid > 0) {
+      return { tier: 'normal', text: '未来 3 天内有 ' + mid + ' 项截止，今天可按节奏稳步推进' };
+    }
+    return { tier: 'calm', text: '未来 72 小时无紧迫截止，可以安心复习或提前预习' };
+  }
+
   function renderAsgRowHtml(i, diffs) {
     var meta = [i.course, i.dueAt ? fmt(i.dueAt) : ''].filter(Boolean).join(' · ');
     var overdue = i.dueAt && !i.done && new Date(i.dueAt).getTime() < Date.now();
+    var urgency = ddlUrgencyTier(i);
     var badge = dueShortBadge(i);
     var tags = extractTags(i.title);
     var tagHtml = tags.length ? ('<div class="tag-row">' + tags.map(function (tg) { return '<span class="tag-pill">' + esc(tg) + '</span>'; }).join('') + '</div>') : '';
@@ -4778,13 +4870,13 @@
       : '<button class="check" data-act="' + (i.type === 'todo' ? 'toggle-todo' : 'toggle-asg') + '" data-id="' + esc(i.id) + '" data-checked="' + i.done + '" aria-label="切换状态">' + CHECK_SVG + '</button>';
     if (i.source === 'remote') {
       var rightAct = '<button class="mini ' + (i.done ? 'is-neutral' : 'is-solid') + '" data-act="submit-homework" data-id="' + esc(i.id) + '" data-title="' + esc(i.title) + '">' + (i.done ? '查看批改' : '提交') + '</button>';
-      return '<li class="ap-row has-leading' + (i.done ? ' is-done' : '') + '">' + leftMark +
+      return '<li class="ap-row has-leading asg-urg-' + urgency + (i.done ? ' is-done' : '') + '" data-urgency="' + urgency + '">' + leftMark +
         '<div class="ap-row-body"><b class="ap-row-title">' + esc(i.title) + diffPillHtml(dLbl, dLbl === '时间变更') + '</b>' +
         (meta ? '<span class="ap-row-sub' + (overdue ? ' is-danger' : '') + '">' + esc(meta) + '</span>' : '') +
         tagHtml + '</div>' + rightAct + '</li>';
     }
     var rightBadge = badge ? '<span class="src' + (badge.urgent ? ' is-danger' : '') + '">' + esc(badge.text) + '</span>' : '';
-    return '<li class="ap-swipe-row' + (i.done ? ' is-done' : '') + '" data-swipe-row="1">' +
+    return '<li class="ap-swipe-row asg-urg-' + urgency + (i.done ? ' is-done' : '') + '" data-swipe-row="1" data-urgency="' + urgency + '">' +
       '<div class="ap-swipe-tray">' +
         '<button type="button" class="ap-swipe-btn is-edit" data-act="' + (i.type === 'todo' ? 'edit-todo' : 'edit-asg') + '" data-id="' + esc(i.id) + '">编辑</button>' +
         '<button type="button" class="ap-swipe-btn is-del" data-act="del" data-kind="' + (i.type === 'todo' ? 'todos' : 'assignments') + '" data-id="' + esc(i.id) + '">删除</button>' +
@@ -4844,14 +4936,17 @@
       : '';
 
     var rcptCount = readReceipts().length;
+    var calmSum = buildAsgCalmSummary(items);
+    var calmBar = '<div class="asg-calm-bar is-' + calmSum.tier + '" id="asgCalmBar"><span class="ctx-dot"></span><span>' + esc(calmSum.text) + '</span></div>';
     var toolRow = '<div class="ios-tool-strip">' +
       '<button class="mini is-neutral" data-act="open-receipts">回执保险箱' + (rcptCount ? (' (' + rcptCount + ')') : '') + '</button>' +
+      '<button class="mini is-neutral" data-act="open-lan-share">电脑快传附件</button>' +
       '<button class="mini is-neutral" data-act="native-todo-refresh">同步平台作业</button>' +
     '</div>';
     return '<div data-view="ASSIGNMENTS">' +
       pageHead('作业与待办', open ? (open + ' 项待完成') : '全部已完成',
         ring + '<button class="mini is-solid" data-act="new-assignment">+ 新建</button>') +
-      seg + toolRow + asgTagStrip + quickComposer('输入一条新待办（可用 #考点 #实验 标签），按回车添加…', 'todos') +
+      calmBar + seg + toolRow + asgTagStrip + quickComposer('输入一条新待办（可用 #考点 #实验 标签），按回车添加…', 'todos') +
       '<div id="asgList">' + asgList(ASG_FILTER) + '</div></div>';
   }
 
@@ -5133,13 +5228,113 @@
         checkListHtml +
         '<div class="sprint-card-foot">' +
           '<button type="button" class="ap-link-btn" style="font-size:12.5px" data-act="sprint-add-check" data-key="' + esc(s.key) + '" data-course="' + esc(s.exam.course) + '">+ 添加章节考点</button>' +
-          '<button type="button" class="ap-link-btn" style="font-size:12.5px" data-act="tt-deep-note" data-name="' + esc(s.exam.course) + '">写复盘随记 →</button>' +
+          '<button type="button" class="ap-link-btn" style="font-size:12.5px;font-weight:650" data-act="open-exam-desk" data-course="' + esc(s.exam.course) + '">进入复习台 →</button>' +
         '</div></div>';
     }).join('');
 
     return pageHead('期末冲刺', '共 ' + plan.subjects.length + ' 门待考 · 平均准备度 ' + plan.avgReadiness + '%', acts) +
       focusCard +
       '<section class="ap-sec">' + secHead('各科冲刺清单', '按学分与紧迫度排序') + '<div class="sprint-list">' + cardsHtml + '</div></section>';
+  }
+
+  var EXAM_DESK_COURSE = '';
+
+  function openExamDesk(courseName) {
+    EXAM_DESK_COURSE = String(courseName || '').trim();
+    navigate('exam_desk', 'push');
+  }
+
+  function pageExamDesk() {
+    var cname = EXAM_DESK_COURSE || '';
+    var key = normCourseKey(cname);
+    var exams = sortedExams();
+    var ex = exams.find(function (e) { return normCourseKey(e.course) === key; }) || exams[0] || null;
+    if (!cname && ex) { cname = ex.course || '科目复习'; key = normCourseKey(cname); }
+    var matchedCourse = matchCourseByName(cname);
+    var cd = ex ? (examCountdown(ex) || '') : '';
+    var cleanVenue = ex && ex.room ? ex.room.replace(/[-_]?[（(]?(本科|研究生|多媒体)[）)]?/g, '').trim() : '';
+
+    var heroHtml = '<div class="exam-desk-hero">' +
+      '<div class="ctx-hero-kicker"><span class="ctx-dot" style="background:var(--danger)"></span><span>单科无干扰复习台' + (cd ? (' · ' + esc(cd)) : '') + '</span></div>' +
+      '<h2>' + esc(cname || '单科复习台') + '</h2>' +
+      (ex
+        ? '<p class="ctx-hero-sub" style="margin-bottom:8px">' + esc([ex.date || '日期待定', ex.time || '时间待定', ex.type || ''].filter(Boolean).join(' · ')) + '</p>' +
+          '<div class="exam-desk-meta">' +
+            (cleanVenue ? '<button type="button" class="copy-room-chip" data-act="copy-code" data-code="' + esc(cleanVenue) + '">考场 ' + esc(cleanVenue) + ' · 点此复制</button>' : '') +
+            (ex.seat ? '<span class="src is-danger">座号 ' + esc(ex.seat) + '</span>' : '') +
+          '</div>'
+        : '<p class="ctx-hero-sub">已按本学科自动聚合课件、错题随记与复习闪卡</p>') +
+      '<div class="ctx-hero-actions" style="margin-top:12px">' +
+        (matchedCourse ? '<button type="button" class="mini is-solid" data-act="open-course" data-id="' + esc(matchedCourse.id) + '">打开畅课课件</button>' : '') +
+        '<button type="button" class="mini is-neutral" data-act="tt-deep-note" data-name="' + esc(cname) + '">+ 记本学科考点</button>' +
+      '</div></div>';
+
+    // 1. Offline courseware + Reader progress for this subject
+    var rMap = readReaderProgressMap();
+    var offList = readOfflineCoursewareList().filter(function (f) {
+      if (!f) return false;
+      if (matchedCourse && String(f.courseId) === String(matchedCourse.id)) return true;
+      return key && (normCourseKey(f.courseName || '').indexOf(key) >= 0 || normCourseKey(f.name || '').indexOf(key) >= 0);
+    });
+    var readerEntries = Object.keys(rMap).map(function (rk) { return Object.assign({ _key: rk }, rMap[rk]); }).filter(function (re) {
+      if (!re) return false;
+      if (matchedCourse && String(re.courseId) === String(matchedCourse.id)) return true;
+      return key && (normCourseKey(re.courseName || '').indexOf(key) >= 0 || normCourseKey(re.name || '').indexOf(key) >= 0);
+    }).sort(function (a, b) { return Number(b.updatedAt || 0) - Number(a.updatedAt || 0); }).slice(0, 4);
+
+    var cwRows = offList.slice(0, 6).map(function (f) {
+      var prog = rMap[f.key];
+      var sub = [fmtBytes(f.size || 0), prog && prog.total ? ('读到第 ' + prog.page + '/' + prog.total + ' 页') : '已离线缓存'].join(' · ');
+      return '<li class="ap-row"><div class="ap-row-body"><b class="ap-row-title">' + esc(f.name) + '</b><span class="ap-row-sub">' + esc(sub) + '</span></div>' +
+        '<button type="button" class="mini is-solid" data-act="open-offline-cw" data-path="' + esc(f.localPath) + '" data-name="' + esc(f.name) + '" data-key="' + esc(f.key || '') + '" data-cid="' + esc(f.courseId || '') + '" data-cname="' + esc(f.courseName || cname) + '">继续读</button></li>';
+    }).join('');
+    if (!cwRows && readerEntries.length) {
+      cwRows = readerEntries.map(function (re) {
+        return '<li class="ap-row"><div class="ap-row-body"><b class="ap-row-title">' + esc(re.name || '课件') + '</b>' +
+          '<span class="ap-row-sub">上次读至第 ' + (re.page || 1) + ' / ' + (re.total || '?') + ' 页</span></div>' +
+          (matchedCourse ? '<button type="button" class="mini is-neutral" data-act="open-course" data-id="' + esc(matchedCourse.id) + '">去打开</button>' : '') + '</li>';
+      }).join('');
+    }
+    var cwSec = '<section class="ap-sec">' + secHead('本学科课件与续读', (offList.length || readerEntries.length) ? ((offList.length || readerEntries.length) + ' 份') : null) +
+      '<div class="ap-group">' + (cwRows ? '<ul class="ap-list">' + cwRows + '</ul>' : '<div class="empty">暂无本学科离线课件 · 点上方「打开畅课课件」缓存后离线速览</div>') + '</div></section>';
+
+    // 2. Subject Notes (#考点 / #错题)
+    var subNotes = (db.notes || []).filter(function (n) {
+      if (!n) return false;
+      if (matchedCourse && String(n.courseId) === String(matchedCourse.id)) return true;
+      var hay = normCourseKey((n.title || '') + ' ' + (n.body || ''));
+      return key && hay.indexOf(key) >= 0;
+    });
+    var notesSec = '<section class="ap-sec">' + secHead('考点与错题随记', subNotes.length ? (subNotes.length + ' 篇') : null,
+      '<button type="button" class="ap-link-btn" data-act="tt-deep-note" data-name="' + esc(cname) + '">+ 新建</button>') +
+      '<div class="ap-group">' +
+        (subNotes.length
+          ? '<ul class="ap-list">' + subNotes.slice(0, 8).map(function (n) {
+              return '<li class="ap-row is-interactive" data-act="edit-note" data-id="' + esc(n.id) + '">' +
+                '<div class="ap-row-body"><b class="ap-row-title">' + esc(n.title || '随记') + '</b>' +
+                '<span class="ap-row-sub">' + esc(String(n.body || '').replace(/\s+/g, ' ').slice(0, 64)) + '</span></div>' + CHEV_SVG + '</li>';
+            }).join('') + '</ul>'
+          : '<div class="empty">还没有本学科考点随记 · 点击右上角记一条 #考点 或拍板书</div>') +
+      '</div></section>';
+
+    // 3. Subject Flashcards (SM-2)
+    var subCards = readFlashcards().filter(function (fc) {
+      if (!fc) return false;
+      return key && (normCourseKey(fc.course || '').indexOf(key) >= 0 || normCourseKey((fc.q || '') + ' ' + (fc.a || '')).indexOf(key) >= 0);
+    });
+    var fcSec = '<section class="ap-sec">' + secHead('本学科闪卡（SM-2）', subCards.length ? (subCards.length + ' 张') : null,
+      '<button type="button" class="ap-link-btn" data-act="open-flashcards">开始刷卡 →</button>') +
+      '<div class="ap-group">' +
+        (subCards.length
+          ? '<ul class="ap-list">' + subCards.slice(0, 6).map(function (fc) {
+              return '<li class="ap-row"><div class="ap-row-body"><b class="ap-row-title">' + esc(fc.q || '') + '</b>' +
+                '<span class="ap-row-sub">' + esc(fc.a || '') + '</span></div></li>';
+            }).join('') + '</ul>'
+          : '<div class="empty">暂无本学科闪卡 · 可从随记一键生成 SM-2 记忆卡片</div>') +
+      '</div></section>';
+
+    return pageHead('单科复习台', cname || null, '<button type="button" class="mini is-neutral" data-go="sprint">全部冲刺</button>') +
+      heroHtml + cwSec + notesSec + fcSec;
   }
 
   function pageFreeRooms() {
@@ -5964,11 +6159,17 @@
     var dayStr = labels[Number(d.weekday)] || ('周' + d.weekday);
     var cname = d.name || '课程详情';
     var muted = isCourseMuted(cname);
+    var cleanRoom = String(d.room || '').replace(/[-_]?[（(]?(本科|研究生|多媒体)[）)]?/g, '').trim();
+    var liveSess = getLiveClassSession();
+    var liveBadge = (liveSess && liveSess.entry && normCourseKey(liveSess.entry.name) === normCourseKey(cname))
+      ? (liveSess.state === 'in-class' ? ('正在上课 · 剩 ' + liveSess.remainMin + ' 分钟') : (liveSess.untilMin + ' 分钟后上课'))
+      : '';
     m.querySelector('h3').textContent = cname;
     m.querySelector('.sheet-actions').innerHTML =
       '<div class="tt-detail">' +
         '<p><span>时间</span><b>' + esc(dayStr) + ' 第 ' + esc(d.start) + '-' + esc(d.end) + ' 节' + (BELL_STARTS[Number(d.start)] ? (' · ' + BELL_STARTS[Number(d.start)]) : '') + '</b></p>' +
-        '<p><span>教室</span><b>' + esc(d.room || '未填写') + '</b></p>' +
+        (liveBadge ? '<p><span>当前状态</span><b style="color:var(--aui-primary)">' + esc(liveBadge) + '</b></p>' : '') +
+        '<p><span>教室</span>' + (cleanRoom ? ('<button type="button" class="copy-room-chip" data-act="copy-code" data-code="' + esc(cleanRoom) + '">' + esc(cleanRoom) + ' · 复制</button>') : '<b>未填写</b>') + '</p>' +
         '<p><span>教师</span><b>' + esc(d.teacher || '未填写') + '</b></p>' +
         '<p><span>周次</span><b>' + esc(d.weeks || '') + '</b></p>' +
       '</div>' +
@@ -5983,17 +6184,18 @@
   }
   function openTtExam(d) {
     var m = $('#modal');
+    var cleanVenue = String(d.room || '').replace(/[-_]?[（(]?(本科|研究生|多媒体)[）)]?/g, '').trim();
     m.querySelector('h3').textContent = d.course || '考试详情';
     m.querySelector('.sheet-actions').innerHTML =
       '<div class="tt-detail">' +
         '<p><span>考试科目</span><b>' + esc(d.course || '未命名科目') + '</b></p>' +
         '<p><span>考试日期</span><b>' + esc(d.date || '待定') + '</b></p>' +
         '<p><span>考试时间</span><b>' + esc(d.time || '待定') + '</b></p>' +
-        '<p><span>考场地点</span><b>' + esc(d.room || '未填写') + '</b></p>' +
+        '<p><span>考场地点</span>' + (cleanVenue ? ('<button type="button" class="copy-room-chip" data-act="copy-code" data-code="' + esc(cleanVenue) + '">' + esc(cleanVenue) + ' · 复制</button>') : '<b>未填写</b>') + '</p>' +
         (d.seat ? '<p><span>座位号</span><b>' + esc(d.seat) + '</b></p>' : '') +
         (d.type ? '<p><span>考试类型</span><b>' + esc(d.type) + '</b></p>' : '') +
         (d.countdown ? '<p><span>状态</span><b style="color:var(--danger-ink)">' + esc(d.countdown) + '</b></p>' : '') +
-      '</div><div class="row-btns"><button class="btn btn-primary" data-act="cancel">完成</button></div>';
+      '</div><div class="row-btns"><button type="button" class="btn btn-secondary" data-act="cancel">关闭</button><button type="button" class="btn btn-primary" data-act="open-exam-desk" data-course="' + esc(d.course || '') + '">进入单科复习台</button></div>';
     m._onSave = null; m.dataset.context = 'tt-exam'; showModal();
   }
   function openGlobalSearch(instant) {
@@ -6001,6 +6203,8 @@
     m.querySelector('h3').textContent = '全库搜索与指令';
     var quickCmds =
       '<div class="cmd-section-label">快捷指令</div>' +
+      '<button class="cmd-item" data-act="cmd-lan-share"><span>电脑局域网扫码快传</span><span class="cmd-item-sub">快传</span></button>' +
+      '<button class="cmd-item" data-act="cmd-qr"><span>扫码签到</span><span class="cmd-item-sub">签到</span></button>' +
       '<button class="cmd-item" data-act="search-go" data-target="sprint"><span>期末冲刺看板</span><span class="cmd-item-sub">冲刺</span></button>' +
       '<button class="cmd-item" data-act="search-go" data-target="timetable"><span>打开课程表</span><span class="cmd-item-sub">课表</span></button>' +
       '<button class="cmd-item" data-act="search-go" data-target="freerooms"><span>空教室自习快查</span><span class="cmd-item-sub">空教室</span></button>' +
@@ -6009,8 +6213,11 @@
       '<button class="cmd-item" data-act="cmd-ics"><span>导出标准 .ics 系统日历</span><span class="cmd-item-sub">.ics</span></button>' +
       '<button class="cmd-item" data-act="cmd-flashcards"><span>闪卡复习工坊（SM-2）</span><span class="cmd-item-sub">闪卡</span></button>' +
       '<button class="cmd-item" data-act="cmd-receipts"><span>作业提交回执保险箱</span><span class="cmd-item-sub">回执</span></button>' +
+      '<button class="cmd-item" data-act="cmd-school-adapter"><span>切换院校教务适配器</span><span class="cmd-item-sub">院校</span></button>' +
+      '<button class="cmd-item" data-act="cmd-enc-backup"><span>导出 AES-256 加密备份</span><span class="cmd-item-sub">加密</span></button>' +
+      '<button class="cmd-item" data-act="cmd-clear-cache"><span>一键清理本地缓存</span><span class="cmd-item-sub">清理</span></button>' +
+      '<button class="cmd-item" data-act="cmd-capsule-preview"><span>预览 Flyme 实况胶囊</span><span class="cmd-item-sub">实况</span></button>' +
       '<button class="cmd-item" data-act="search-go" data-target="resources"><span>打开云端与离线资源库</span><span class="cmd-item-sub">云盘</span></button>' +
-      '<button class="cmd-item" data-act="cmd-qr"><span>扫码签到</span><span class="cmd-item-sub">签到</span></button>' +
       '<button class="cmd-item" data-act="cmd-theme"><span>切换深色 / 浅色外观</span><span class="cmd-item-sub">外观</span></button>' +
       '<button class="cmd-item" data-act="search-go" data-target="settings"><span>账号、提醒与微件设置</span><span class="cmd-item-sub">设置</span></button>';
     m.querySelector('.sheet-actions').innerHTML =
@@ -6963,7 +7170,7 @@
      ========================================================================== */
   var PAGES = {
     home: pageHome, courses: pageCourses, course: pageCourseDetail, grades: pageGrades,
-    sprint: pageSprint, freerooms: pageFreeRooms,
+    sprint: pageSprint, exam_desk: pageExamDesk, freerooms: pageFreeRooms,
     assignments: pageAssignments, todos: pageTodos, resources: pageResources,
     notifications: pageNotifications, notes: pageNotes, settings: pageSettings,
     timetable: pageTimetable, qr: pageQr, radar: pageRadar
@@ -7032,7 +7239,7 @@
       var nowArmed = pull >= 44;
       if (nowArmed !== armed) {
         armed = nowArmed;
-        if (armed) haptic(6);
+        if (armed) haptic('tick');
         if (lbl) lbl.textContent = armed ? '松开立即刷新' : '下拉刷新';
       }
     }, { passive: true });
@@ -7044,6 +7251,7 @@
         bar.classList.add('is-refreshing');
         if (lbl) lbl.textContent = '正在同步…';
         Promise.resolve(refreshActiveView()).finally(function () {
+          haptic('confirm');
           setTimeout(function () {
             busy = false; bar.classList.remove('is-refreshing');
             if (lbl) lbl.textContent = '下拉刷新';
@@ -7210,12 +7418,93 @@
     if (storeError) el.insertAdjacentHTML('afterbegin',
       '<div class="inline-retry" role="alert">本地数据读取异常（' + esc(storeError) + '），已从空数据启动<button data-act="wipe">重置</button></div>');
     applySettings(); syncChrome(); bindSearch(); bindSettings(); bindQuickComposer(); bindSwipeRows();
-    if (page === 'timetable') bindTimetableSwipe();
+    if (page === 'timetable') { bindTimetableSwipe(); autoScrollTimetableToNow(); }
     if (page === 'grades') bindGradeSliders();
     runStageChoreography();
     if (window.requestAnimationFrame) window.requestAnimationFrame(function () { positionGlidingIndicators(false); });
     else positionGlidingIndicators(true);
   }
+  function autoScrollTimetableToNow() {
+    if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) return;
+    if (page !== 'timetable' || TT.mode === 'list') return;
+    setTimeout(function () {
+      var target = document.querySelector('#view .tt-now-line') || document.querySelector('#view .tt-today-col');
+      if (target && target.scrollIntoView) {
+        try { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { }
+      }
+    }, 90);
+  }
+
+  function handleTabLongPress(tabName) {
+    haptic('confirm');
+    if (tabName === 'home') { openGlobalSearch(false); return 'search'; }
+    if (tabName === 'timetable') {
+      navigate('qr');
+      if (window.GlassClassHost && window.GlassClassHost.openQrScanner) window.GlassClassHost.openQrScanner();
+      return 'qr_scan';
+    }
+    if (tabName === 'assignments') { openLanShareModal(false); return 'lan_share'; }
+    if (tabName === 'courses') { navigate('grades'); return 'grades'; }
+    if (tabName === 'notes') { openNoteEditor(null, null); return 'new_note'; }
+    return '';
+  }
+
+  function bindTabLongPress() {
+    var nav = document.querySelector('.gc-tabbar');
+    if (!nav || nav._lpBound) return;
+    nav._lpBound = true;
+    var timer = null, fired = false;
+    var hints = {
+      home: '长按直呼全库搜索与指令',
+      timetable: '长按秒开扫码签到',
+      assignments: '长按打开电脑局域网快传',
+      courses: '长按查看成绩与 GPA',
+      notes: '长按直接新建随记/拍板书'
+    };
+    nav.querySelectorAll('[data-go]').forEach(function (b) {
+      if (hints[b.dataset.go]) b.setAttribute('title', hints[b.dataset.go]);
+    });
+    nav.addEventListener('pointerdown', function (e) {
+      var btn = e.target && e.target.closest && e.target.closest('[data-go]');
+      if (!btn) return;
+      fired = false;
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        fired = true;
+        handleTabLongPress(btn.dataset.go);
+      }, 420);
+    }, { passive: true });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) {
+      nav.addEventListener(ev, function () { clearTimeout(timer); }, { passive: true });
+    });
+    nav.addEventListener('click', function (e) {
+      if (fired) { fired = false; e.preventDefault(); e.stopPropagation(); }
+    }, true);
+  }
+
+  function openTtEntryPrefilled(prefill) {
+    var pf = prefill || {};
+    var wd = String(pf.weekday || '1'), st = String(pf.start || '1'), en = String(pf.end || Math.min(12, Number(st) + 1));
+    return openForm('添加课程表排课', [
+      { label: '课程名称', name: 'name' },
+      { label: '星期', name: 'weekday', type: 'select', options: [
+        { value: '1', label: '周一' }, { value: '2', label: '周二' }, { value: '3', label: '周三' },
+        { value: '4', label: '周四' }, { value: '5', label: '周五' }, { value: '6', label: '周六' }, { value: '7', label: '周日' }
+      ] },
+      { label: '起始节次（1-12）', name: 'start', type: 'number' },
+      { label: '结束节次（1-12）', name: 'end', type: 'number' },
+      { label: '教室（选填）', name: 'room' },
+      { label: '教师（选填）', name: 'teacher' }
+    ], { weekday: wd, start: st, end: en }, function (v) {
+      var nm = String(v.name || '').trim();
+      if (!nm) { toast('请填写课程名称'); return false; }
+      var sVal = clamp(Number(v.start) || 1, 1, 12), eVal = clamp(Number(v.end) || sVal, sVal, 12);
+      var tt = readTimetable() || { entries: [], currentWeek: 1, totalWeeks: 20, title: '我的课表', importedAt: new Date().toISOString(), weekSchema: 2 };
+      tt.entries.push({ name: nm, weekday: clamp(Number(v.weekday) || 1, 1, 7), start: sVal, end: eVal, room: String(v.room || '').trim(), teacher: String(v.teacher || '').trim(), startWeek: 1, endWeek: tt.totalWeeks || 20, parity: 0 });
+      saveTimetable(tt); syncDesktopWidget(); syncLiveCapsules(); render(); toast('已添加至周课表');
+    });
+  }
+
   function bindGradeSliders() {
     document.querySelectorAll('.sim-range[data-sim-idx]').forEach(function (inp) {
       inp.oninput = function () {
@@ -8416,25 +8705,35 @@
         } else toast('微件预览已同步 · 在 Android 端可一键固定至手机桌面');
         return;
       }
+      if (a === 'open-exam-desk') { closeModal(); openExamDesk(el.dataset.course || ''); return; }
+      if (a === 'open-ota-from-home') { SETTINGS_OPEN.about = true; navigate('settings', 'push'); return; }
+      if (a === 'dismiss-ota-pill') {
+        try { storage.setItem('glassclass.ota.dismissed', String(el.dataset.ver || '')); } catch (e) { }
+        var op = document.getElementById('homeOtaPill'); if (op) op.remove();
+        haptic('tick'); return;
+      }
+      if (a === 'cmd-lan-share') { closeModal(); openLanShareModal(false); return; }
+      if (a === 'cmd-school-adapter') { closeModal(); openSchoolAdapterModal(); return; }
+      if (a === 'cmd-enc-backup') { closeModal(); openEncryptedExportModal(); return; }
+      if (a === 'cmd-clear-cache') {
+        closeModal();
+        var freedCmd = (window.GC && window.GC.StorageManager) ? window.GC.StorageManager.clearCachesOnly(storage) : 0;
+        haptic('confirm'); toast('已清理本地缓存并释放 ' + fmtBytes(freedCmd)); return;
+      }
+      if (a === 'cmd-capsule-preview') {
+        closeModal();
+        if (window.GlassClassHost && window.GlassClassHost.previewLiveCapsule) {
+          window.GlassClassHost.previewLiveCapsule('live', '有限元分析及应用', 'WM3102');
+          toast('已推送 Flyme 实况胶囊示例（90 秒后自动收起）');
+        } else { toast('请在 Android 客户端内预览系统实况胶囊'); }
+        return;
+      }
+      if (a === 'tt-add-slot') {
+        haptic('tick');
+        return openTtEntryPrefilled({ weekday: el.dataset.weekday, start: el.dataset.start, end: el.dataset.end });
+      }
       if (a === 'new-tt-entry') {
-        return openForm('添加课程表排课', [
-          { label: '课程名称', name: 'name' },
-          { label: '星期', name: 'weekday', type: 'select', options: [
-            { value: '1', label: '周一' }, { value: '2', label: '周二' }, { value: '3', label: '周三' },
-            { value: '4', label: '周四' }, { value: '5', label: '周五' }, { value: '6', label: '周六' }, { value: '7', label: '周日' }
-          ] },
-          { label: '起始节次（1-12）', name: 'start', type: 'number' },
-          { label: '结束节次（1-12）', name: 'end', type: 'number' },
-          { label: '教室（选填）', name: 'room' },
-          { label: '教师（选填）', name: 'teacher' }
-        ], { weekday: '1', start: '1', end: '2' }, function (v) {
-          var nm = String(v.name || '').trim();
-          if (!nm) { toast('请填写课程名称'); return false; }
-          var st = clamp(Number(v.start) || 1, 1, 12), en = clamp(Number(v.end) || st, st, 12);
-          var tt = readTimetable() || { entries: [], currentWeek: 1, totalWeeks: 20, title: '我的课表', importedAt: new Date().toISOString(), weekSchema: 2 };
-          tt.entries.push({ name: nm, weekday: clamp(Number(v.weekday) || 1, 1, 7), start: st, end: en, room: String(v.room || '').trim(), teacher: String(v.teacher || '').trim(), startWeek: 1, endWeek: tt.totalWeeks || 20, parity: 0 });
-          saveTimetable(tt); syncDesktopWidget(); render(); toast('已添加至周课表');
-        });
+        return openTtEntryPrefilled({ weekday: '1', start: '1', end: '2' });
       }
       if (a === 'new-exam') {
         return openForm('添加考试日程', [
@@ -9050,8 +9349,9 @@
   window.__GC_READER_SYNC__ = function () {
     if (page === 'course' || page === 'resources' || page === 'sprint') requestBackgroundRender();
   };
-  window.__GC_OPEN_TAB__ = function (tab) {
+  window.__GC_OPEN_TAB__ = function (tab, courseName) {
     var t = String(tab || '');
+    var cn = String(courseName || '').trim();
     if (!t) return;
     if (t === 'qr_scan') {
       navigate('qr');
@@ -9063,6 +9363,31 @@
     if (t === 'quick_note') {
       navigate('notes');
       setTimeout(function () { openNoteEditor(null, null); }, 60);
+      return;
+    }
+    if (t === 'exam_desk') {
+      openExamDesk(cn);
+      return;
+    }
+    if (t === 'course_live') {
+      if (cn) {
+        var matched = matchCourseByName(cn);
+        if (matched && matched.id) {
+          openCourse(matched.id);
+          loadCourseTab('resources');
+          return;
+        }
+        navigate('timetable');
+        var ttNow = readTimetable();
+        var ent = ttNow && ttNow.entries && ttNow.entries.find(function (e) { return normCourseKey(e.name) === normCourseKey(cn); });
+        if (ent) {
+          setTimeout(function () {
+            openTtCourse({ name: ent.name, room: ent.room || '', teacher: ent.teacher || '', weekday: ent.weekday, start: ent.start, end: ent.end, weeks: ttWeeksText(ent) });
+          }, 60);
+        }
+        return;
+      }
+      navigate('timetable');
       return;
     }
     navigate(t);
@@ -9154,6 +9479,8 @@
   bindTabBarScrubbing();
   bindPullToRefresh();
   bindEdgeSwipeBack();
+  bindTabLongPress();
+  startLiveHeroTicker();
   render();
   syncDesktopWidget();
   syncReminders();
@@ -9240,6 +9567,9 @@
     openLanShareModal: openLanShareModal, openSchoolAdapterModal: openSchoolAdapterModal,
     openEncryptedExportModal: openEncryptedExportModal, exportReceiptCardPng: exportReceiptCardPng,
     filterSettingsFolds: filterSettingsFolds,
+    ddlUrgencyTier: ddlUrgencyTier, buildAsgCalmSummary: buildAsgCalmSummary,
+    buildHomeOtaPill: buildHomeOtaPill, openExamDesk: openExamDesk,
+    handleTabLongPress: handleTabLongPress, openTtEntryPrefilled: openTtEntryPrefilled,
     get liveRollcall() { return LIVE_ROLLCALL; },
     get navDir() { return NAV_DIR; },
     get ota() { return OTA; }

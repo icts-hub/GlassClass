@@ -487,7 +487,8 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
         }
 
         Intent openIntent = new Intent(ctx, MainActivity.class);
-        openIntent.putExtra("open_tab", "timetable");
+        openIntent.putExtra("open_tab", isExam ? "exam_desk" : "course_live");
+        openIntent.putExtra("open_course", course);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent openPi = PendingIntent.getActivity(
                 ctx, 42101, openIntent,
@@ -573,7 +574,7 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
                     openPi,
                     dismissPi,
                     "扫码签到",
-                    "课程详情"
+                    isExam ? "进入复习台" : "本课课件"
             );
             b.setCustomContentView(rv)
                     .setCustomBigContentView(rv)

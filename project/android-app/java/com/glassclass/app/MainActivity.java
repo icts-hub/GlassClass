@@ -30,6 +30,7 @@ public class MainActivity extends Activity {
     private View splashOverlay;
     private long launchTimeMs = 0L;
     private String pendingOpenTab = null;
+    private String pendingOpenCourse = null;
     private TronclassClient tronclass;
     private LanShareServer lanShare;
     private ValueCallback<Uri[]> filePathCallback;
@@ -58,6 +59,7 @@ public class MainActivity extends Activity {
         launchTimeMs = android.os.SystemClock.uptimeMillis();
         if (getIntent() != null) {
             pendingOpenTab = getIntent().getStringExtra("open_tab");
+            pendingOpenCourse = getIntent().getStringExtra("open_course");
         }
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             WebView.setWebContentsDebuggingEnabled(true);
@@ -132,8 +134,11 @@ public class MainActivity extends Activity {
                 pushInsetsToWeb();
                 if (pendingOpenTab != null && !pendingOpenTab.isEmpty()) {
                     String tab = pendingOpenTab;
+                    String crs = pendingOpenCourse == null ? "" : pendingOpenCourse;
                     pendingOpenTab = null;
-                    web.evaluateJavascript("window.__GC_OPEN_TAB__ && window.__GC_OPEN_TAB__(" + JSONObject.quote(tab) + ")", null);
+                    pendingOpenCourse = null;
+                    web.evaluateJavascript("window.__GC_OPEN_TAB__ && window.__GC_OPEN_TAB__("
+                            + JSONObject.quote(tab) + "," + JSONObject.quote(crs) + ")", null);
                 }
                 dismissNativeSplash();
             }
@@ -228,11 +233,14 @@ public class MainActivity extends Activity {
         setIntent(intent);
         if (intent != null) {
             String tab = intent.getStringExtra("open_tab");
+            String crs = intent.getStringExtra("open_course");
             if (tab != null && !tab.isEmpty()) {
                 if (pageLoaded && web != null) {
-                    web.evaluateJavascript("window.__GC_OPEN_TAB__ && window.__GC_OPEN_TAB__(" + JSONObject.quote(tab) + ")", null);
+                    web.evaluateJavascript("window.__GC_OPEN_TAB__ && window.__GC_OPEN_TAB__("
+                            + JSONObject.quote(tab) + "," + JSONObject.quote(crs == null ? "" : crs) + ")", null);
                 } else {
                     pendingOpenTab = tab;
+                    pendingOpenCourse = crs;
                 }
             }
         }
