@@ -807,12 +807,15 @@ public class LivePlayerActivity extends Activity {
                 float rx = e.getX() / w;
                 if (rx < 0.35f) {
                     seekRelative(-15000);
+                    MEngineHaptics.play(LivePlayerActivity.this, "tick");
                     flashHud("⏪ 快退 15 秒");
                 } else if (rx > 0.65f) {
                     seekRelative(15000);
+                    MEngineHaptics.play(LivePlayerActivity.this, "tick");
                     flashHud("快进 15 秒 ⏩");
                 } else {
                     toggleNativePlayPause();
+                    MEngineHaptics.play(LivePlayerActivity.this, "confirm");
                     boolean nowPlaying = false;
                     try { nowPlaying = videoView.isPlaying(); } catch (Throwable ignored) { }
                     flashHud(nowPlaying ? "▶ 继续播放" : "⏸ 已暂停");
@@ -828,6 +831,7 @@ public class LivePlayerActivity extends Activity {
         final int[] startVol = {5};
         final int[] maxVol = {15};
         final int[] pendingSeekMs = {-1};
+        final int[] lastDetent = {-1};
 
         nativeVideoBox.setOnTouchListener((v, ev) -> {
             if (!showingNativeVideo || inPipMode) return false;
@@ -874,7 +878,13 @@ public class LivePlayerActivity extends Activity {
                     WindowManager.LayoutParams lp = getWindow().getAttributes();
                     lp.screenBrightness = nextB;
                     getWindow().setAttributes(lp);
-                    showHud("☀ 亮度 " + Math.round(nextB * 100) + "%");
+                    int bPct = Math.round(nextB * 100);
+                    int detent = bPct / 5;
+                    if (detent != lastDetent[0]) {
+                        lastDetent[0] = detent;
+                        MEngineHaptics.play(LivePlayerActivity.this, "crown");
+                    }
+                    showHud("☀ 亮度 " + bPct + "%");
                 } else if (dragMode[0] == 3) {
                     try {
                         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
@@ -882,7 +892,13 @@ public class LivePlayerActivity extends Activity {
                             float frac = -dy / Math.max(1, nativeVideoBox.getHeight());
                             int nextV = Math.max(0, Math.min(maxVol[0], Math.round(startVol[0] + frac * maxVol[0])));
                             am.setStreamVolume(AudioManager.STREAM_MUSIC, nextV, 0);
-                            showHud("🔊 音量 " + Math.round(nextV * 100f / maxVol[0]) + "%");
+                            int vPct = Math.round(nextV * 100f / maxVol[0]);
+                            int detent = vPct / 5;
+                            if (detent != lastDetent[0]) {
+                                lastDetent[0] = detent;
+                                MEngineHaptics.play(LivePlayerActivity.this, "crown");
+                            }
+                            showHud("🔊 音量 " + vPct + "%");
                         }
                     } catch (Throwable ignored) { }
                 }
@@ -2041,6 +2057,18 @@ public class LivePlayerActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 26 && !inPipMode && !isFinishing()) {
             boolean active = (showingNativeVideo && videoView != null && videoView.isPlaying()) || webHasActiveVideo;
             if (active) enterPipMode();
+        }
+    }
+
+    @Override
+    public void onMultiWindowModeChanged(boolean isInMultiWindowMode, Configuration newConfig) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig);
+        if (inPipMode) return;
+        // Flyme 自由小窗 5.0 紧凑适配：小窗时压紧顶栏并动态校准 16:9 高度
+        if (topBar != null) topBar.setPadding(dp(6), dp(isInMultiWindowMode ? 4 : 10), dp(6), dp(isInMultiWindowMode ? 4 : 10));
+        if (nativeVideoBox != null && !isNativeFullscreen) {
+            nativeVideoBox.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, calc169Height()));
         }
     }
 

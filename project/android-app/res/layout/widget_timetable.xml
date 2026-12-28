@@ -17,16 +17,37 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:orientation="horizontal">
+            <FrameLayout
+                android:id="@+id/widget_week_prev"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="26" />
+            <FrameLayout
+                android:id="@+id/widget_week_reset"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="48" />
+            <FrameLayout
+                android:id="@+id/widget_week_next"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="26" />
+        </LinearLayout>
+
         <FrameLayout
             android:id="@+id/widget_tap_top"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="4" />
+            android:layout_weight="36" />
 
         <FrameLayout
             android:id="@+id/widget_tap_bottom"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="2" />
+            android:layout_weight="20" />
     </LinearLayout>
 </FrameLayout>

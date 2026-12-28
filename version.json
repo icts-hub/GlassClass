@@ -1,11 +1,11 @@
 {
-  "versionName": "0.17.4",
-  "versionCode": 46,
-  "webVersion": "0.17.4.1",
-  "minNativeCode": 46,
+  "versionName": "0.18.0",
+  "versionCode": 47,
+  "webVersion": "0.18.0.1",
+  "minNativeCode": 47,
   "channel": "stable",
   "repo": "icts-hub/GlassClass",
   "updateFeedUrl": "https://github.com/icts-hub/GlassClass/releases/latest/download/ota-manifest.json",
   "githubApiUrl": "https://api.github.com/repos/icts-hub/GlassClass/releases/latest",
-  "releaseNotes": "v0.17.4 紧急热修复：修复 v0.17.3 点击课程直播时因海报按钮重复挂载视图（IllegalStateException）导致的启动闪退；同时优化双机位画中画 SurfaceView 顶层叠放（setZOrderMediaOverlay）、画中画全屏铺满比例与播控状态异常兜底。"
+  "releaseNotes": "v0.18.0 魅族 21 × Flyme 12.7 深度适配大版本（F1–F7 全家桶）：① Flyme 全场景实况胶囊（2h 临期 DDL 警示胶囊 + OTA/课件下载实时进度胶囊 + 课间 20 分钟无缝接力）；② Flyme 自由小窗 5.0 紧凑适配与 80ms 独立贴边闪念随记小窗；③ Flyme 全局划词「存入 GlassClass 随记/制闪卡」与微信群 PDF/板书照片系统分享直达归档；④ 控制中心第 2 颗「下节课状态」实时副标题磁贴；⑤ 魅族 21 mEngine 602mm³ 线性马达 6 级物理触感词典；⑥ 三款桌面微件全面升级 Flyme 壁纸莫奈取色与桌面直接打勾/翻周/扫码交互；⑦ 开放 glassclass:// 协议直连 Flyme 场景智能与 Aicy 灵动环分场景渠道。"
 }

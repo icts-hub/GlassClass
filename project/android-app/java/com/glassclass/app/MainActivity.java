@@ -56,10 +56,10 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         CrashGuard.install(getApplicationContext());
+        ClassLiveCapsuleReceiver.ensureAllFlymeChannels(getApplicationContext());
         launchTimeMs = android.os.SystemClock.uptimeMillis();
         if (getIntent() != null) {
-            pendingOpenTab = getIntent().getStringExtra("open_tab");
-            pendingOpenCourse = getIntent().getStringExtra("open_course");
+            applyLaunchIntent(getIntent(), false);
         }
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             WebView.setWebContentsDebuggingEnabled(true);
@@ -132,6 +132,9 @@ public class MainActivity extends Activity {
                     if (root != null) readInsets(root);
                 } catch (Throwable ignored) { }
                 pushInsetsToWeb();
+                if (Build.VERSION.SDK_INT >= 24) {
+                    web.evaluateJavascript("window.__GC_FREEFORM__ && window.__GC_FREEFORM__(" + isInMultiWindowMode() + ")", null);
+                }
                 if (pendingOpenTab != null && !pendingOpenTab.isEmpty()) {
                     String tab = pendingOpenTab;
                     String crs = pendingOpenCourse == null ? "" : pendingOpenCourse;
@@ -232,16 +235,51 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent != null) {
-            String tab = intent.getStringExtra("open_tab");
-            String crs = intent.getStringExtra("open_course");
-            if (tab != null && !tab.isEmpty()) {
-                if (pageLoaded && web != null) {
-                    web.evaluateJavascript("window.__GC_OPEN_TAB__ && window.__GC_OPEN_TAB__("
-                            + JSONObject.quote(tab) + "," + JSONObject.quote(crs == null ? "" : crs) + ")", null);
-                } else {
-                    pendingOpenTab = tab;
-                    pendingOpenCourse = crs;
-                }
+            applyLaunchIntent(intent, true);
+        }
+    }
+
+    @Override
+    public void onMultiWindowModeChanged(boolean isInMultiWindowMode, android.content.res.Configuration newConfig) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig);
+        if (pageLoaded && web != null) {
+            web.evaluateJavascript("window.__GC_FREEFORM__ && window.__GC_FREEFORM__(" + isInMultiWindowMode + ")", null);
+        }
+    }
+
+    /** 解析普通快捷入口与 F7 `glassclass://` 深度协议（直连 Flyme 场景智能 / Aicy / 背敲手势） */
+    private void applyLaunchIntent(Intent intent, boolean dispatchImmediately) {
+        String tab = intent.getStringExtra("open_tab");
+        String crs = intent.getStringExtra("open_course");
+        Uri data = intent.getData();
+        if ((tab == null || tab.isEmpty()) && data != null && "glassclass".equalsIgnoreCase(data.getScheme())) {
+            String host = data.getHost() == null ? "" : data.getHost().trim().toLowerCase();
+            String qCourse = data.getQueryParameter("course");
+            if (qCourse != null && !qCourse.trim().isEmpty()) crs = qCourse.trim();
+            if ("quicknote".equals(host)) {
+                try {
+                    Intent qi = new Intent(this, QuickNoteActivity.class);
+                    if (crs != null && !crs.isEmpty()) qi.putExtra("course_name", crs);
+                    startActivity(qi);
+                } catch (Throwable ignored) { }
+                return;
+            }
+            if ("scan".equals(host) || "qr".equals(host)) tab = "qr_scan";
+            else if ("next".equals(host) || "timetable".equals(host)) tab = "timetable";
+            else if ("note".equals(host) || "notes".equals(host)) tab = "quick_note";
+            else if ("exam".equals(host) || "exam_desk".equals(host)) tab = "exam_desk";
+            else if ("ddl".equals(host) || "assignments".equals(host)) tab = "assignments";
+            else if ("live".equals(host) || "course_live".equals(host)) tab = "course_live";
+            else if ("courses".equals(host)) tab = "courses";
+            else if ("settings".equals(host)) tab = "settings";
+        }
+        if (tab != null && !tab.isEmpty()) {
+            if (dispatchImmediately && pageLoaded && web != null) {
+                web.evaluateJavascript("window.__GC_OPEN_TAB__ && window.__GC_OPEN_TAB__("
+                        + JSONObject.quote(tab) + "," + JSONObject.quote(crs == null ? "" : crs) + ")", null);
+            } else {
+                pendingOpenTab = tab;
+                pendingOpenCourse = crs;
             }
         }
     }
@@ -340,17 +378,35 @@ public class MainActivity extends Activity {
     public void downloadWebOta(final String url, final String sha256, final String webVersion,
                                final int minNativeCode, final String mirrorPrefix) {
         nativePool.execute(() -> {
-            OtaUpdater.ProgressListener pl = (stage, done, total, pct) -> runOnUiThread(() -> {
-                if (web == null) return;
-                try {
-                    String p = new JSONObject().put("stage", stage).put("done", done)
-                            .put("total", total).put("pct", pct).toString();
-                    web.evaluateJavascript(
-                            "window.__GC_OTA_PROGRESS__ && window.__GC_OTA_PROGRESS__(" + JSONObject.quote(p) + ")", null);
-                } catch (Throwable ignored) { }
-            });
+            final int[] lastCapPct = {-10};
+            OtaUpdater.ProgressListener pl = (stage, done, total, pct) -> {
+                if (pct - lastCapPct[0] >= 8 || pct >= 100) {
+                    lastCapPct[0] = pct;
+                    ClassLiveCapsuleReceiver.postProgressCapsule(
+                            getApplicationContext(),
+                            "热更新 Web " + (webVersion == null ? "" : webVersion),
+                            "downloading".equals(stage) ? ("正在下载热更包 · " + pct + "%") : ("校验与解压中 · " + pct + "%"),
+                            pct, false);
+                }
+                runOnUiThread(() -> {
+                    if (web == null) return;
+                    try {
+                        String p = new JSONObject().put("stage", stage).put("done", done)
+                                .put("total", total).put("pct", pct).toString();
+                        web.evaluateJavascript(
+                                "window.__GC_OTA_PROGRESS__ && window.__GC_OTA_PROGRESS__(" + JSONObject.quote(p) + ")", null);
+                    } catch (Throwable ignored) { }
+                });
+            };
             final String res = OtaUpdater.downloadAndApplyWebOta(
                     getApplicationContext(), url, sha256, webVersion, minNativeCode, mirrorPrefix, pl);
+            boolean okDone = res != null && res.contains("\"ok\":true");
+            if (okDone) {
+                ClassLiveCapsuleReceiver.postProgressCapsule(
+                        getApplicationContext(), "热更新已完成", "Web " + webVersion + " 已就绪，返回重载生效", 100, true);
+            } else {
+                ClassLiveCapsuleReceiver.dismissProgressCapsule(getApplicationContext());
+            }
             runOnUiThread(() -> {
                 if (web != null) {
                     web.evaluateJavascript(
@@ -364,17 +420,35 @@ public class MainActivity extends Activity {
     public void downloadApkOta(final String url, final String sha256, final String versionName,
                                final String mirrorPrefix) {
         nativePool.execute(() -> {
-            OtaUpdater.ProgressListener pl = (stage, done, total, pct) -> runOnUiThread(() -> {
-                if (web == null) return;
-                try {
-                    String p = new JSONObject().put("stage", stage).put("done", done)
-                            .put("total", total).put("pct", pct).toString();
-                    web.evaluateJavascript(
-                            "window.__GC_OTA_PROGRESS__ && window.__GC_OTA_PROGRESS__(" + JSONObject.quote(p) + ")", null);
-                } catch (Throwable ignored) { }
-            });
+            final int[] lastCapPct = {-10};
+            OtaUpdater.ProgressListener pl = (stage, done, total, pct) -> {
+                if (pct - lastCapPct[0] >= 8 || pct >= 100) {
+                    lastCapPct[0] = pct;
+                    ClassLiveCapsuleReceiver.postProgressCapsule(
+                            getApplicationContext(),
+                            "下载 GlassClass v" + (versionName == null ? "" : versionName),
+                            "downloading".equals(stage) ? ("正在下载安装包 · " + pct + "%") : ("SHA-256 校验中 · " + pct + "%"),
+                            pct, false);
+                }
+                runOnUiThread(() -> {
+                    if (web == null) return;
+                    try {
+                        String p = new JSONObject().put("stage", stage).put("done", done)
+                                .put("total", total).put("pct", pct).toString();
+                        web.evaluateJavascript(
+                                "window.__GC_OTA_PROGRESS__ && window.__GC_OTA_PROGRESS__(" + JSONObject.quote(p) + ")", null);
+                    } catch (Throwable ignored) { }
+                });
+            };
             final String res = OtaUpdater.downloadAndInstallApk(
                     getApplicationContext(), url, sha256, versionName, mirrorPrefix, pl);
+            boolean okDone = res != null && res.contains("\"ok\":true");
+            if (okDone) {
+                ClassLiveCapsuleReceiver.postProgressCapsule(
+                        getApplicationContext(), "安装包校验通过", "GlassClass v" + versionName + " 准备安装", 100, true);
+            } else {
+                ClassLiveCapsuleReceiver.dismissProgressCapsule(getApplicationContext());
+            }
             runOnUiThread(() -> {
                 if (web != null) {
                     web.evaluateJavascript(
@@ -949,6 +1023,51 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** F7 跳转指定 Flyme 通知渠道设置（如 2h 临期 DDL 渠道，便于绑定魅族 21 Aicy 灵动环灯效） */
+    @JavascriptInterface
+    public void openFlymeChannelSettings(final String channelId) {
+        runOnUiThread(() -> {
+            try {
+                ClassLiveCapsuleReceiver.ensureAllFlymeChannels(getApplicationContext());
+                String cid = (channelId == null || channelId.trim().isEmpty())
+                        ? ClassLiveCapsuleReceiver.CHANNEL_URGENT_DDL : channelId.trim();
+                Intent i;
+                if (Build.VERSION.SDK_INT >= 26) {
+                    i = new Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS);
+                    i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    i.putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, cid);
+                } else {
+                    i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName()));
+                }
+                startActivity(i);
+            } catch (Throwable t) {
+                openLiveNotificationSettings();
+            }
+        });
+    }
+
+    /** F2 启动独立轻量化闪念随记窗（可挂起为 Flyme 自由小窗 5.0 贴边速记） */
+    @JavascriptInterface
+    public void openQuickNoteWindow(final String courseName, final String prefillBody) {
+        runOnUiThread(() -> {
+            try {
+                Intent i = new Intent(this, QuickNoteActivity.class);
+                if (courseName != null && !courseName.trim().isEmpty()) i.putExtra("course_name", courseName.trim());
+                if (prefillBody != null && !prefillBody.trim().isEmpty()) i.putExtra("prefill_body", prefillBody.trim());
+                startActivity(i);
+            } catch (Throwable ignored) { }
+        });
+    }
+
+    /** F1 实时传输进度实况胶囊（供批量缓存或下载任务直接推送顶部灵动胶囊百分比） */
+    @JavascriptInterface
+    public void updateProgressCapsule(final String title, final String sub, final int pct, final boolean done) {
+        try {
+            ClassLiveCapsuleReceiver.postProgressCapsule(getApplicationContext(), title, sub, pct, done);
+        } catch (Throwable ignored) { }
+    }
+
     @JavascriptInterface
     public boolean notifyActiveRollcallCapsule(final String course, final String kindLabel, final String openTab) {
         try {
@@ -1152,15 +1271,19 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> {
             if (web == null) return;
             try {
-                int code;
                 String k = kind == null ? "" : kind.trim().toLowerCase();
-                if ("tick".equals(k)) {
+                // F5 优先调用魅族 21 mEngine Ultra 线性马达硬件 Composition 波形词典
+                if (MEngineHaptics.play(MainActivity.this, k, null)) {
+                    return;
+                }
+                int code;
+                if ("tick".equals(k) || "crown".equals(k) || "wheel".equals(k)) {
                     code = android.view.HapticFeedbackConstants.CLOCK_TICK;
-                } else if ("confirm".equals(k)) {
+                } else if ("confirm".equals(k) || "success".equals(k)) {
                     code = Build.VERSION.SDK_INT >= 30
                             ? android.view.HapticFeedbackConstants.CONFIRM
                             : android.view.HapticFeedbackConstants.VIRTUAL_KEY;
-                } else if ("reject".equals(k)) {
+                } else if ("reject".equals(k) || "error".equals(k)) {
                     code = Build.VERSION.SDK_INT >= 30
                             ? android.view.HapticFeedbackConstants.REJECT
                             : android.view.HapticFeedbackConstants.LONG_PRESS;
@@ -1285,9 +1408,12 @@ public class MainActivity extends Activity {
                 String key = cid + ":" + uid;
                 java.io.File outFile = new java.io.File(offlineCoursewareDir(), cid + "_" + uid + "_" + safeName);
                 if (tronclass == null) throw new Exception("原生网络层未就绪");
+                ClassLiveCapsuleReceiver.postProgressCapsule(
+                        getApplicationContext(), "离线缓存课件", safeName, 35, false);
                 String err = tronclass.downloadUploadToFile(uid, refId == null ? "" : refId, outFile);
                 if (err != null || !outFile.exists() || outFile.length() == 0) {
                     if (outFile.exists()) outFile.delete();
+                    ClassLiveCapsuleReceiver.dismissProgressCapsule(getApplicationContext());
                     throw new Exception(err != null ? err : "缓存内容为空");
                 }
                 JSONObject entry = new JSONObject();
@@ -1311,6 +1437,8 @@ public class MainActivity extends Activity {
                     }
                     writeOfflineIndexLocked(next);
                 }
+                ClassLiveCapsuleReceiver.postProgressCapsule(
+                        getApplicationContext(), "课件已离线就绪", safeName, 100, true);
                 res.put("ok", true).put("entry", entry);
             } catch (Exception e) {
                 try {
@@ -1768,6 +1896,16 @@ public class MainActivity extends Activity {
                 if (liveNotes != null && !liveNotes.isEmpty()) {
                     web.evaluateJavascript(
                             "window.__GC_LIVE_NOTES__ && window.__GC_LIVE_NOTES__(" + JSONObject.quote(liveNotes) + ")", null);
+                }
+                String quickNotes = QuickNoteActivity.consumePendingQuickNotes(getApplicationContext());
+                if (quickNotes != null && !quickNotes.isEmpty()) {
+                    web.evaluateJavascript(
+                            "window.__GC_QUICK_NOTES__ && window.__GC_QUICK_NOTES__(" + JSONObject.quote(quickNotes) + ")", null);
+                }
+                String widgetToggles = DeadlineWidgetProvider.consumePendingWidgetToggles(getApplicationContext());
+                if (widgetToggles != null && !widgetToggles.isEmpty()) {
+                    web.evaluateJavascript(
+                            "window.__GC_WIDGET_TOGGLES__ && window.__GC_WIDGET_TOGGLES__(" + JSONObject.quote(widgetToggles) + ")", null);
                 }
             } catch (Throwable ignored) { }
         }

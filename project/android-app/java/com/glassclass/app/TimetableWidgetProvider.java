@@ -37,6 +37,23 @@ public class TimetableWidgetProvider extends AppWidgetProvider {
 
     public static final String PREF_NAME = "glassclass_widget";
     public static final String KEY_DATA = "payload";
+    public static final String KEY_WEEK_OFFSET = "week_offset";
+    public static final String ACTION_WEEK_STEP = "com.glassclass.app.ACTION_WIDGET_WEEK_STEP";
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent);
+        if (context == null || intent == null) return;
+        if (ACTION_WEEK_STEP.equals(intent.getAction())) {
+            int delta = intent.getIntExtra("delta", 0);
+            SharedPreferences sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+            int cur = sp.getInt(KEY_WEEK_OFFSET, 0);
+            int next = (delta == 0) ? 0 : Math.max(-10, Math.min(10, cur + delta));
+            sp.edit().putInt(KEY_WEEK_OFFSET, next).apply();
+            MEngineHaptics.play(context, "crown");
+            updateAll(context);
+        }
+    }
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
@@ -64,6 +81,11 @@ public class TimetableWidgetProvider extends AppWidgetProvider {
     private static void updateOne(Context context, AppWidgetManager mgr, int widgetId) {
         RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.widget_timetable);
 
+        // 顶部快捷切周按钮（上一周 / 回本周 / 下一周）
+        rv.setOnClickPendingIntent(R.id.widget_week_prev, makeWeekStepPi(context, -1, 103));
+        rv.setOnClickPendingIntent(R.id.widget_week_reset, makeWeekStepPi(context, 0, 104));
+        rv.setOnClickPendingIntent(R.id.widget_week_next, makeWeekStepPi(context, 1, 105));
+
         // 上层 4×4 点击直达课程表
         Intent topIntent = new Intent(context, MainActivity.class);
         topIntent.putExtra("open_tab", "timetable");
@@ -84,6 +106,7 @@ public class TimetableWidgetProvider extends AppWidgetProvider {
 
         SharedPreferences sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
         String raw = sp.getString(KEY_DATA, "");
+        int weekOffset = sp.getInt(KEY_WEEK_OFFSET, 0);
 
         Bundle opts = mgr.getAppWidgetOptions(widgetId);
         // Android 竖屏 4×6 真实尺寸：(MIN_WIDTH, MAX_HEIGHT)
@@ -103,10 +126,18 @@ public class TimetableWidgetProvider extends AppWidgetProvider {
 
         try {
             MonetPalette pal = MonetPalette.fromWallpaper(context);
-            Bitmap bmp = renderWidgetBitmap(raw, bmpW, bmpH, pal);
+            Bitmap bmp = renderWidgetBitmap(raw, bmpW, bmpH, pal, weekOffset);
             rv.setImageViewBitmap(R.id.widget_grid_img, bmp);
             mgr.updateAppWidget(widgetId, rv);
         } catch (Throwable ignored) { }
+    }
+
+    private static PendingIntent makeWeekStepPi(Context ctx, int delta, int reqCode) {
+        Intent i = new Intent(ctx, TimetableWidgetProvider.class);
+        i.setAction(ACTION_WEEK_STEP);
+        i.putExtra("delta", delta);
+        return PendingIntent.getBroadcast(ctx, reqCode, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     /** 桌面壁纸莫奈取色色板（仅作用于桌面小组件） */
@@ -246,7 +277,7 @@ public class TimetableWidgetProvider extends AppWidgetProvider {
         }
     }
 
-    private static Bitmap renderWidgetBitmap(String rawJson, int outW, int outH, MonetPalette pal) {
+    private static Bitmap renderWidgetBitmap(String rawJson, int outW, int outH, MonetPalette pal, int weekOffset) {
         Bitmap bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         c.drawColor(Color.TRANSPARENT);
@@ -268,7 +299,7 @@ public class TimetableWidgetProvider extends AppWidgetProvider {
         rootBorder.setStrokeWidth(2.5f);
         c.drawRoundRect(new RectF(1.5f, 1.5f, W - 1.5f, H - 1.5f), 42f, 42f, rootBorder);
 
-        int week = 1;
+        int baseWeek = 1;
         int totalWeeks = 20;
         String dateLabel = "";
         int today = currentWeekday();
@@ -280,15 +311,23 @@ public class TimetableWidgetProvider extends AppWidgetProvider {
         try {
             if (rawJson != null && !rawJson.isEmpty()) {
                 JSONObject o = new JSONObject(rawJson);
-                week = o.optInt("week", 1);
+                baseWeek = o.optInt("week", 1);
                 totalWeeks = o.optInt("totalWeeks", 20);
                 dateLabel = o.optString("dateLabel", "");
                 int t = o.optInt("today", 0);
                 if (t >= 1 && t <= 7) today = t;
-                JSONArray cArr = o.optJSONArray("courses");
-                if (cArr != null) courses = cArr;
-                JSONArray eArr = o.optJSONArray("exams");
-                if (eArr != null) exams = eArr;
+                int targetWeek = Math.max(1, Math.min(totalWeeks, baseWeek + weekOffset));
+                JSONArray allEntries = o.optJSONArray("allEntries");
+                if (weekOffset != 0 && allEntries != null && allEntries.length() > 0) {
+                    courses = filterEntriesForWeek(allEntries, targetWeek);
+                    dateLabel = "预览第 " + targetWeek + " 周（点中间回本周）";
+                } else {
+                    JSONArray cArr = o.optJSONArray("courses");
+                    if (cArr != null) courses = cArr;
+                    JSONArray eArr = o.optJSONArray("exams");
+                    if (eArr != null) exams = eArr;
+                }
+                baseWeek = targetWeek;
                 JSONArray tArr = o.optJSONArray("todos");
                 if (tArr != null) todos = tArr;
                 todoTotal = o.optInt("todoTotal", todos.length());
@@ -301,10 +340,30 @@ public class TimetableWidgetProvider extends AppWidgetProvider {
         final float splitY = H * (4f / 6f);
         final float padX = W * 0.030f;
 
-        drawTopTimetableSection(c, W, splitY, padX, week, totalWeeks, dateLabel, today, courses, exams, pal);
+        drawTopTimetableSection(c, W, splitY, padX, baseWeek, totalWeeks, dateLabel, weekOffset == 0 ? today : 0, courses, exams, pal);
         drawBottomTodoSection(c, W, splitY, H, padX, todos, todoTotal, pal);
 
         return bmp;
+    }
+
+    private static JSONArray filterEntriesForWeek(JSONArray allEntries, int week) {
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < allEntries.length(); i++) {
+            JSONObject e = allEntries.optJSONObject(i);
+            if (e == null) continue;
+            JSONArray wks = e.optJSONArray("weeks");
+            if (wks == null || wks.length() == 0) {
+                out.put(e);
+                continue;
+            }
+            for (int j = 0; j < wks.length(); j++) {
+                if (wks.optInt(j, -1) == week) {
+                    out.put(e);
+                    break;
+                }
+            }
+        }
+        return out;
     }
 
     private static void drawTopTimetableSection(Canvas c, int W, float sectionBottom, float padX,
@@ -322,12 +381,12 @@ public class TimetableWidgetProvider extends AppWidgetProvider {
         final float colW = (gridRight - gridLeft) / 7f;
         final float rowH = (gridBottom - gridTop) / 10f;
 
-        // 顶部栏：莫奈主色 W13 + 课程表
+        // 顶部栏：莫奈主色 ‹ W13 课程表 ›
         Paint wkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         wkPaint.setColor(pal.accent);
         wkPaint.setTextSize(32f);
         wkPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        String wkTag = "W" + week;
+        String wkTag = "‹ W" + week;
         float headerBaseline = padTop + headerH * 0.64f;
         c.drawText(wkTag, padX, headerBaseline, wkPaint);
 
@@ -338,9 +397,9 @@ public class TimetableWidgetProvider extends AppWidgetProvider {
         titlePaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         c.drawText(" 课程表", padX + wkW + 4f, headerBaseline, titlePaint);
 
-        // 右侧胶囊
+        // 右侧胶囊（含 › 翻周指示）
         String rightText = (dateLabel.isEmpty() ? ("共 " + totalWeeks + " 周") : dateLabel)
-                + (exams.length() > 0 ? (" · " + exams.length() + "场考") : "");
+                + (exams.length() > 0 ? (" · " + exams.length() + "场考") : "") + " ›";
         Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         subPaint.setTextSize(21f);
         subPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
@@ -354,11 +413,13 @@ public class TimetableWidgetProvider extends AppWidgetProvider {
         subPaint.setTextAlign(Paint.Align.CENTER);
         c.drawText(rightText, pillRect.centerX(), headerBaseline - 2f, subPaint);
 
-        // 今日列莫奈淡底高亮
-        Paint todayColPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        todayColPaint.setColor(MonetPalette.withAlpha(pal.accent, 14));
-        float todayX = gridLeft + (today - 1) * colW;
-        c.drawRoundRect(new RectF(todayX + 2f, padTop + headerH + 2f, todayX + colW - 2f, gridBottom), 14f, 14f, todayColPaint);
+        // 今日列莫奈淡底高亮（预览其他周时不标今日列）
+        if (today >= 1 && today <= 7) {
+            Paint todayColPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            todayColPaint.setColor(MonetPalette.withAlpha(pal.accent, 14));
+            float todayX = gridLeft + (today - 1) * colW;
+            c.drawRoundRect(new RectF(todayX + 2f, padTop + headerH + 2f, todayX + colW - 2f, gridBottom), 14f, 14f, todayColPaint);
+        }
 
         // 星期表头
         String[] dayLabels = {"一", "二", "三", "四", "五", "六", "日"};

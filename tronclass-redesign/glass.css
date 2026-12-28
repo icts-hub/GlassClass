@@ -2255,6 +2255,27 @@ body[data-font-scale="comfort"] .note-card p { font-size: 15.5px; line-height: 1
   background: var(--brand-soft); color: var(--aui-primary); font-size: 12.5px; font-weight: 600;
 }
 
+/* ===== 魅族 21 · Flyme 12.7 适配中心与自由小窗 5.0 紧凑模式 (F2 / F5 / F7) ===== */
+.meizu-hub {
+  margin: 12px 0 10px; padding: 12px 13px; border-radius: 14px;
+  background: var(--fill); border: 1px solid var(--sep);
+}
+.meizu-hub-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 8px; font-size: 13.5px; color: var(--ink);
+}
+body.is-freeform .topbar { padding-top: 6px !important; padding-bottom: 6px !important; min-height: 44px; }
+body.is-freeform .view-h1,
+body.is-freeform .hero-head h1,
+body.is-freeform .pg-h1 { font-size: 20px !important; margin-bottom: 6px !important; }
+body.is-freeform .cover-banner { height: 92px !important; margin-bottom: 10px !important; }
+body.is-freeform #view { padding-left: 10px !important; padding-right: 10px !important; padding-bottom: 76px !important; }
+body.is-freeform .gc-tabbar {
+  bottom: 8px !important; height: 50px !important; padding: 4px 8px !important;
+  max-width: calc(100vw - 16px) !important;
+}
+body.is-freeform .gc-tabbar .tab span { font-size: 10px !important; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;

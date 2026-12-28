@@ -36,10 +36,15 @@ import java.util.regex.Pattern;
 public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
 
     public static final String CHANNEL_ID = "glassclass_live_capsule";
+    public static final String CHANNEL_URGENT_DDL = "glassclass_urgent_ddl";
+    public static final String CHANNEL_CLASS_REMINDER = "glassclass_class_reminder";
+    public static final String CHANNEL_GRADE_UPDATES = "glassclass_grade_updates";
     public static final int LIVE_NOTIF_ID = 42088;
+    public static final int PROGRESS_NOTIF_ID = 42089;
 
     public static final String ACTION_SHOW_PHASE = "com.glassclass.app.ACTION_LIVE_CAPSULE_PHASE";
     public static final String ACTION_DISMISS = "com.glassclass.app.ACTION_LIVE_CAPSULE_DISMISS";
+    public static final String ACTION_DISMISS_PROGRESS = "com.glassclass.app.ACTION_PROGRESS_CAPSULE_DISMISS";
     public static final String ACTION_WIDGET_TICK = "com.glassclass.app.ACTION_WIDGET_MIDNIGHT_TICK";
     private static final int REQ_WIDGET_MIDNIGHT = 89950;
 
@@ -53,6 +58,8 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
     private static final int COLOR_IN_CLASS  = 0xFF1C1C1E;  // Apple Obsidian — 正在上课
     private static final int COLOR_EXAM      = 0xFFC9342B;  // Semantic Crimson — 考试提醒
     private static final int COLOR_ROLLCALL  = 0xFF0A84FF;  // Active Rollcall — 签到中
+    private static final int COLOR_DDL_URGENT = 0xFFD9480F; // Urgent <=2h DDL — 临期作业警示
+    private static final int COLOR_PROGRESS   = 0xFF0071E3; // Download/Cache Progress — 实时进度胶囊
     private static final long MAX_NORMAL_CLASS_MS = 270L * 60000L; // >= 4.5h 视作全天课程设计/实习块
     private static final Pattern PRACTICAL_COURSE_PATTERN = Pattern.compile(
             "课程设计|毕业设计|毕业论文|专业实习|生产实习|认识实习|金工实习|冷加工实习|电工实习|电子工艺实习|综合实训|工程实训|专业实训|社会实践|军事训练|军训|集中实践|野外实习|测绘实习|顶岗实习");
@@ -90,6 +97,10 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
             dismissNow(appCtx, slotId);
             return;
         }
+        if (ACTION_DISMISS_PROGRESS.equals(action)) {
+            dismissProgressCapsule(appCtx);
+            return;
+        }
         if (ACTION_WIDGET_TICK.equals(action)) {
             refreshAllWidgets(appCtx);
             scheduleMidnightWidgetRefresh(appCtx);
@@ -104,6 +115,10 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
             SharedPreferences sp = appCtx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
             String curActive = sp.getString(KEY_ACTIVE_SLOT, "");
             if (slotId == null || slotId.isEmpty() || slotId.equals(curActive) || "preview".equals(slotId)) {
+                // F1 课间无缝接力：若 20 分钟内还有下一节课，平滑切换到下节教室而不闪烁消失
+                if (!"preview".equals(slotId) && trySeamlessHandoff(appCtx, sp, slotId)) {
+                    return;
+                }
                 cancelNotification(appCtx);
                 sp.edit().remove(KEY_ACTIVE_SLOT).apply();
             }
@@ -209,13 +224,15 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
             boolean notifOk = hasNotificationAccess(ctx);
             o.put("isFlyme", flyme);
             o.put("flymeVersion", flymeVer);
+            o.put("deviceModel", Build.MODEL == null ? "" : Build.MODEL);
+            o.put("supportsMengine", MEngineHaptics.supportsRichComposition(ctx));
             o.put("sdkInt", Build.VERSION.SDK_INT);
             o.put("isAndroid16", a16);
             o.put("canPostPromoted", promoted);
             o.put("notificationsEnabled", notifOk);
             String label;
             if (flyme) {
-                label = "已识别魅族 Flyme" + (flymeVer.isEmpty() ? "" : (" " + flymeVer)) + " · 实况胶囊协议就绪";
+                label = "已识别魅族 Flyme" + (flymeVer.isEmpty() ? "" : (" " + flymeVer)) + " · 实况胶囊与 mEngine 协议就绪";
             } else if (a16) {
                 label = promoted ? "Android 16 实时更新胶囊已就绪" : "Android 16 支持实时更新（需开启实时更新权限）";
             } else {
@@ -227,21 +244,203 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
     }
 
     public static void ensureChannel(Context ctx) {
+        ensureAllFlymeChannels(ctx);
+    }
+
+    /**
+     * F7 魅族 21 灵动环与分场景独立通知渠道：
+     * 用户可在 Flyme 系统设置中将「2小时临期 DDL」单独绑定到背部 Aicy 灵动环灯效，
+     * 互不干扰，手机扣在课桌上也能静默感知截止倒计时。
+     */
+    public static void ensureAllFlymeChannels(Context ctx) {
         if (ctx == null || Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) return;
-        NotificationChannel ch = new NotificationChannel(
-                CHANNEL_ID,
-                "上课实况胶囊（灵动岛）",
-                NotificationManager.IMPORTANCE_HIGH
-        );
-        ch.setDescription("课前倒计时、上课进度条与考试实况胶囊（静默无提示音，下课自动收起）");
-        ch.setSound(null, null);
-        ch.enableVibration(false);
-        ch.enableLights(false);
-        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-        nm.createNotificationChannel(ch);
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            NotificationChannel ch = new NotificationChannel(
+                    CHANNEL_ID,
+                    "上课与下载实况胶囊（灵动岛）",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            ch.setDescription("课前倒计时、上课进度、下载进度与考试实况胶囊（静默无提示音，结束自动收起）");
+            ch.setSound(null, null);
+            ch.enableVibration(false);
+            ch.enableLights(false);
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            nm.createNotificationChannel(ch);
+        }
+        if (nm.getNotificationChannel(CHANNEL_URGENT_DDL) == null) {
+            NotificationChannel ddl = new NotificationChannel(
+                    CHANNEL_URGENT_DDL,
+                    "2小时临期 DDL 紧急提醒（推荐绑定灵动环）",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            ddl.setDescription("作业截止前 2 小时强提醒，推荐在魅族 21 灵动环设置中勾选此渠道");
+            ddl.enableLights(true);
+            ddl.setLightColor(0xFFFF453A);
+            ddl.enableVibration(true);
+            ddl.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            nm.createNotificationChannel(ddl);
+        }
+        if (nm.getNotificationChannel(CHANNEL_CLASS_REMINDER) == null) {
+            NotificationChannel rem = new NotificationChannel(
+                    CHANNEL_CLASS_REMINDER,
+                    "课前与考前提醒",
+                    NotificationManager.IMPORTANCE_DEFAULT
+            );
+            rem.setDescription("普通课前与考前定时推送");
+            rem.enableLights(true);
+            rem.setLightColor(0xFF0071E3);
+            rem.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            nm.createNotificationChannel(rem);
+        }
+        if (nm.getNotificationChannel(CHANNEL_GRADE_UPDATES) == null) {
+            NotificationChannel gr = new NotificationChannel(
+                    CHANNEL_GRADE_UPDATES,
+                    "出分与新课件提醒",
+                    NotificationManager.IMPORTANCE_DEFAULT
+            );
+            gr.setDescription("教务出分、新公告与新课件差量变动提醒");
+            gr.enableLights(true);
+            gr.setLightColor(0xFF30D158);
+            gr.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+            nm.createNotificationChannel(gr);
+        }
+    }
+
+    /** F1 课间无缝接力：检查 20 分钟内是否有下一场课/考试，直接衔接不闪烁 */
+    private static boolean trySeamlessHandoff(Context ctx, SharedPreferences sp, String endedSlotId) {
+        try {
+            String raw = sp.getString(KEY_SLOTS, "");
+            if (raw == null || raw.trim().isEmpty()) return false;
+            JSONArray arr = new JSONArray(raw);
+            long now = System.currentTimeMillis();
+            String dismissedId = sp.getString(KEY_DISMISSED_ID, "");
+            JSONObject best = null;
+            long bestStart = Long.MAX_VALUE;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject s = arr.optJSONObject(i);
+                if (s == null || isLongPracticalSlot(s)) continue;
+                String sid = s.optString("id", "");
+                if (sid.equals(endedSlotId) || sid.equals(dismissedId)) continue;
+                long st = s.optLong("startAt", 0L);
+                long en = s.optLong("endAt", 0L);
+                if (en <= now + 5000L) continue;
+                if (st >= now - 60000L && st <= now + 20 * 60000L && st < bestStart) {
+                    best = s;
+                    bestStart = st;
+                }
+            }
+            if (best != null) {
+                postSlotCapsule(ctx, best, now >= bestStart ? "live" : "pre");
+                return true;
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    /** F1 实时下载 / 离线整课缓存进度实况胶囊（独立通知 ID，不覆盖当前上课胶囊） */
+    public static void postProgressCapsule(Context ctx, String title, String subText, int pct, boolean done) {
+        if (ctx == null || !hasNotificationAccess(ctx)) return;
+        try {
+            Context appCtx = ctx.getApplicationContext();
+            ensureAllFlymeChannels(appCtx);
+            NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+
+            int clamped = Math.max(0, Math.min(100, pct));
+            String safeTitle = (title == null || title.trim().isEmpty()) ? "GlassClass 传输任务" : title.trim();
+            String safeSub = (subText == null || subText.trim().isEmpty())
+                    ? (done ? "已完成" : ("正在处理 · " + clamped + "%")) : subText.trim();
+            String capText = done ? "完成 ✓" : ("⬇ " + clamped + "%");
+
+            Intent openIntent = new Intent(appCtx, MainActivity.class);
+            openIntent.putExtra("open_tab", "settings");
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent openPi = PendingIntent.getActivity(
+                    appCtx, 42120, openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+            Intent dismissIntent = new Intent(appCtx, ClassLiveCapsuleReceiver.class);
+            dismissIntent.setAction(ACTION_DISMISS_PROGRESS);
+            PendingIntent dismissPi = PendingIntent.getBroadcast(
+                    appCtx, 42121, dismissIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+            Bundle capsuleBundle = new Bundle();
+            capsuleBundle.putInt("notification.live.capsuleStatus", 1);
+            capsuleBundle.putInt("notification.live.capsuleType", 5);
+            capsuleBundle.putString("notification.live.capsuleContent", capText);
+            if (Build.VERSION.SDK_INT >= 23) {
+                capsuleBundle.putParcelable("notification.live.capsuleIcon",
+                        Icon.createWithResource(appCtx, R.drawable.ic_capsule_class));
+            }
+            capsuleBundle.putInt("notification.live.capsuleBgColor", done ? 0xFF10B981 : COLOR_PROGRESS);
+            capsuleBundle.putInt("notification.live.capsuleContentColor", Color.WHITE);
+            capsuleBundle.putParcelable("notification.live.capsule.content.intent", openPi);
+
+            Bundle liveExtras = new Bundle();
+            liveExtras.putBoolean("is_live", true);
+            liveExtras.putInt("notification.live.operation", 0);
+            liveExtras.putInt("notification.live.type", 2);
+            liveExtras.putBundle("notification.live.capsule", capsuleBundle);
+            liveExtras.putBoolean("android.requestPromotedOngoing", true);
+
+            Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(appCtx, CHANNEL_ID)
+                    : new Notification.Builder(appCtx);
+            b.setSmallIcon(R.drawable.ic_capsule_class)
+                    .setContentTitle(safeTitle)
+                    .setContentText(safeSub)
+                    .setSubText(done ? "已完成" : (clamped + "%"))
+                    .setColor(done ? 0xFF10B981 : COLOR_PROGRESS)
+                    .setOngoing(!done)
+                    .setOnlyAlertOnce(true)
+                    .setAutoCancel(done)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setContentIntent(openPi)
+                    .addExtras(liveExtras);
+
+            if (isFlymeDevice()) {
+                RemoteViews rv = buildExpandedCardRemoteViews(
+                        appCtx,
+                        R.drawable.ic_capsule_class,
+                        done ? "任务已完成" : "正在同步与缓存",
+                        done ? "100%" : (clamped + "%"),
+                        safeTitle,
+                        safeSub,
+                        done ? "已通过校验，点击返回 GlassClass" : "退回桌面也能在实况胶囊查看进度",
+                        true,
+                        clamped,
+                        true,
+                        openPi,
+                        openPi,
+                        dismissPi,
+                        "查看",
+                        "打开应用"
+                );
+                b.setCustomContentView(rv)
+                        .setCustomBigContentView(rv)
+                        .setCustomHeadsUpContentView(rv);
+            } else {
+                b.setProgress(100, clamped, false);
+            }
+
+            nm.notify(PROGRESS_NOTIF_ID, b.build());
+            if (done) {
+                MEngineHaptics.play(appCtx, "capsule");
+                new android.os.Handler(android.os.Looper.getMainLooper())
+                        .postDelayed(() -> dismissProgressCapsule(appCtx), 3000L);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    public static void dismissProgressCapsule(Context ctx) {
+        if (ctx == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(PROGRESS_NOTIF_ID);
+        } catch (Throwable ignored) { }
     }
 
     public static void dismissNow(Context ctx, String slotId) {
@@ -267,20 +466,31 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
     public static boolean previewNow(Context ctx, String phase, String sampleCourse, String sampleRoom) {
         if (ctx == null || !hasNotificationAccess(ctx)) return false;
         try {
+            if ("progress".equals(phase)) {
+                postProgressCapsule(ctx, "离线缓存 · 有限元分析课件包", "正在缓存 12 / 18 份 PPT · 24.6 MB", 68, false);
+                return true;
+            }
             long now = System.currentTimeMillis();
             boolean isLive = "live".equals(phase);
             boolean isExam = "exam".equals(phase);
+            boolean isDdl = "ddl".equals(phase);
             JSONObject slot = new JSONObject();
             slot.put("id", "preview");
-            slot.put("kind", isExam ? "exam" : "class");
-            slot.put("course", (sampleCourse == null || sampleCourse.trim().isEmpty()) ? "有限元分析及应用" : sampleCourse.trim());
-            slot.put("room", (sampleRoom == null || sampleRoom.trim().isEmpty()) ? "WM3102" : sampleRoom.trim());
-            slot.put("teacher", isExam ? "" : "张教授");
+            slot.put("kind", isDdl ? "ddl" : (isExam ? "exam" : "class"));
+            slot.put("course", (sampleCourse == null || sampleCourse.trim().isEmpty())
+                    ? (isDdl ? "有限元实验三报告" : "有限元分析及应用") : sampleCourse.trim());
+            slot.put("room", (sampleRoom == null || sampleRoom.trim().isEmpty())
+                    ? (isDdl ? "畅课在线提交" : "WM3102") : sampleRoom.trim());
+            slot.put("teacher", (isExam || isDdl) ? "" : "张教授");
             slot.put("seat", isExam ? "21号" : "");
-            slot.put("sectionText", isExam ? "期末笔试" : "第 1–2 节");
-            slot.put("weeksText", isExam ? "考试周" : "第 1–16 周");
-            slot.put("timeText", isLive ? "08:00–09:40" : (isExam ? "09:00–11:00" : "10:10–11:50"));
-            if (isLive) {
+            slot.put("sectionText", isDdl ? "临期作业" : (isExam ? "期末笔试" : "第 1–2 节"));
+            slot.put("weeksText", isDdl ? "≤2小时警示" : (isExam ? "考试周" : "第 1–16 周"));
+            slot.put("timeText", isDdl ? "今晚 23:59 截止" : (isLive ? "08:00–09:40" : (isExam ? "09:00–11:00" : "10:10–11:50")));
+            if (isDdl) {
+                slot.put("leadAt", now - 30 * 60000L);
+                slot.put("startAt", now + 72 * 60000L);
+                slot.put("endAt", now + 72 * 60000L);
+            } else if (isLive) {
                 slot.put("leadAt", now - 45 * 60000L);
                 slot.put("startAt", now - 32 * 60000L);
                 slot.put("endAt", now + 58 * 60000L);
@@ -415,7 +625,8 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
         String slotId = slot.optString("id", "class_live");
         String kind = slot.optString("kind", "class");
         boolean isExam = "exam".equals(kind);
-        String course = slot.optString("course", isExam ? "期末考试" : "课程");
+        boolean isDdl = "ddl".equals(kind);
+        String course = slot.optString("course", isDdl ? "临期作业" : (isExam ? "期末考试" : "课程"));
         String rawRoom = slot.optString("room", "");
         String room = cleanRoomName(rawRoom);
         String teacher = slot.optString("teacher", "");
@@ -426,8 +637,8 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
         long startAt = slot.optLong("startAt", now + 10 * 60000L);
         long endAt = slot.optLong("endAt", startAt + 95 * 60000L);
 
-        boolean inProgress = "live".equals(phase) || (now >= startAt && now < endAt);
-        long targetClockMs = inProgress ? endAt : startAt;
+        boolean inProgress = !isDdl && ("live".equals(phase) || (now >= startAt && now < endAt));
+        long targetClockMs = isDdl ? endAt : (inProgress ? endAt : startAt);
         long remainMin = Math.max(1L, Math.round((targetClockMs - now) / 60000.0));
 
         String shortRoom = trimShort(room, 8);
@@ -442,7 +653,18 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
         String subText;
         int bgColor;
 
-        if (isExam) {
+        if (isDdl) {
+            bgColor = COLOR_DDL_URGENT;
+            String remTxt = remainMin >= 60 ? ((remainMin / 60) + "h" + (remainMin % 60) + "m") : (remainMin + "m");
+            capsuleText = "DDL · " + remTxt;
+            statusBadge = "作业即将截止";
+            countdownBadge = "剩余 " + remTxt;
+            primaryMeta = joinNonEmpty(" · ", room.isEmpty() ? "畅课作业" : room, timeText);
+            secondaryMeta = "点下方立即检查并提交，避免逾期扣分";
+            title = "临期 DDL · " + course;
+            body = joinNonEmpty(" · ", primaryMeta, countdownBadge);
+            subText = countdownBadge;
+        } else if (isExam) {
             bgColor = COLOR_EXAM;
             capsuleText = !shortRoom.isEmpty()
                     ? (shortRoom + (seat.isEmpty() ? "" : (" " + trimShort(seat, 4))))
@@ -487,7 +709,7 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
         }
 
         Intent openIntent = new Intent(ctx, MainActivity.class);
-        openIntent.putExtra("open_tab", isExam ? "exam_desk" : "course_live");
+        openIntent.putExtra("open_tab", isDdl ? "assignments" : (isExam ? "exam_desk" : "course_live"));
         openIntent.putExtra("open_course", course);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent openPi = PendingIntent.getActivity(
@@ -529,8 +751,9 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
         // Android 16 Promoted Ongoing Notification standard extra flag
         liveExtras.putBoolean("android.requestPromotedOngoing", true);
 
+        String useChannel = isDdl ? CHANNEL_URGENT_DDL : CHANNEL_ID;
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(ctx, CHANNEL_ID)
+                ? new Notification.Builder(ctx, useChannel)
                 : new Notification.Builder(ctx);
 
         int totalMin = (int) Math.max(1L, Math.round((endAt - startAt) / 60000.0));
@@ -569,12 +792,12 @@ public class ClassLiveCapsuleReceiver extends BroadcastReceiver {
                     secondaryMeta.isEmpty() ? "点击查看完整课程表与课件" : secondaryMeta,
                     inProgress,
                     progressPct,
-                    isExam,
+                    isExam || isDdl,
                     qrPi,
                     openPi,
                     dismissPi,
                     "扫码签到",
-                    isExam ? "进入复习台" : "本课课件"
+                    isDdl ? "立即提交" : (isExam ? "进入复习台" : "本课课件")
             );
             b.setCustomContentView(rv)
                     .setCustomBigContentView(rv)

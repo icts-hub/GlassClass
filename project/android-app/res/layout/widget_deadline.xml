@@ -11,4 +11,50 @@
         android:layout_height="match_parent"
         android:scaleType="fitXY"
         android:contentDescription="DDL 与考试倒计时" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:id="@+id/widget_ddl_header_tap"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="52" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="24"
+            android:orientation="horizontal">
+            <FrameLayout
+                android:id="@+id/widget_ddl_check_0"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="32" />
+            <FrameLayout
+                android:id="@+id/widget_ddl_open_0"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="68" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="24"
+            android:orientation="horizontal">
+            <FrameLayout
+                android:id="@+id/widget_ddl_check_1"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="32" />
+            <FrameLayout
+                android:id="@+id/widget_ddl_open_1"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="68" />
+        </LinearLayout>
+    </LinearLayout>
 </FrameLayout>

@@ -1351,7 +1351,7 @@
         return { name: ex.course || '考试', room: ex.room || '', date: ex.date || '', time: ex.time || '', weekday: ex.weekday || 1, start: ex.start || 1, end: ex.end || 2 };
       });
       var todos = [], nowMs = Date.now();
-      function pushTodoItem(title, course, dueIso, done, isRemote) {
+      function pushTodoItem(title, course, dueIso, done, isRemote, itemId, itemKind) {
         if (done || !title) return;
         var dueMs = dueIso ? new Date(dueIso).getTime() : NaN, dueTxt = '', urgent = false;
         if (!isNaN(dueMs)) {
@@ -1360,12 +1360,15 @@
           else if (diff < 86400000) { var hrs = Math.max(1, Math.ceil(diff / 3600000)); dueTxt = hrs <= 12 ? (hrs + '小时内') : '今天截止'; urgent = true; }
           else { var d = Math.ceil(diff / 86400000); dueTxt = d === 1 ? '明天截止' : ('还有 ' + d + ' 天'); urgent = d <= 2; }
         }
-        todos.push({ title: String(title), meta: String(course || (isRemote ? '畅课作业' : '本地待办')), due: dueTxt, urgent: urgent, _sort: isNaN(dueMs) ? 9e15 : dueMs });
+        todos.push({ id: String(itemId || ''), kind: String(itemKind || (isRemote ? 'remote' : 'todo')), title: String(title), meta: String(course || (isRemote ? '畅课作业' : '本地待办')), due: dueTxt, urgent: urgent, _sort: isNaN(dueMs) ? 9e15 : dueMs });
       }
-      (REMOTE.todos || []).forEach(function (t) { pushTodoItem(t.title, t.courseName, t.dueAt || t.endAt, t.done, true); });
-      (db.assignments || []).forEach(function (a) { pushTodoItem(a.title, courseNameById(a.courseId) || '本地作业', a.dueAt, a.status === 'done', false); });
-      (db.todos || []).forEach(function (t) { pushTodoItem(t.title, t.priority === 'high' ? '优先待办' : '待办事项', t.dueAt, t.done, false); });
+      (REMOTE.todos || []).forEach(function (t) { pushTodoItem(t.title, t.courseName, t.dueAt || t.endAt, t.done, true, t.id || '', 'remote'); });
+      (db.assignments || []).forEach(function (a) { pushTodoItem(a.title, courseNameById(a.courseId) || '本地作业', a.dueAt, a.status === 'done', false, a.id || '', 'assignment'); });
+      (db.todos || []).forEach(function (t) { pushTodoItem(t.title, t.priority === 'high' ? '优先待办' : '待办事项', t.dueAt, t.done, false, t.id || '', 'todo'); });
       todos.sort(function (a, b) { return a._sort - b._sort; });
+      var allEntries = ((tt && tt.entries) || []).slice(0, 80).map(function (e) {
+        return { name: e.name || '课程', room: e.room || '', weekday: e.weekday || 1, start: e.start || 1, end: e.end || e.start || 1, weeks: Array.isArray(e.weeks) ? e.weeks : [] };
+      });
       var liveSess = getLiveClassSession();
       var todayCls = getTodayClasses();
       var nowM = (new Date()).getHours() * 60 + (new Date()).getMinutes();
@@ -1380,8 +1383,8 @@
       var nextEx = sortedExams().filter(function (ex) { var cd = examCountdown(ex); return cd && cd !== '已结束'; })[0] || null;
       window.GlassClassHost.syncWidget(JSON.stringify({
         week: week, totalWeeks: totalWeeks, today: today, dateLabel: todayLabel(),
-        courses: courses, exams: exams, todoTotal: todos.length,
-        todos: todos.slice(0, 6).map(function (t) { return { title: t.title, meta: t.meta, due: t.due, urgent: t.urgent }; }),
+        courses: courses, allEntries: allEntries, exams: exams, todoTotal: todos.length,
+        todos: todos.slice(0, 6).map(function (t) { return { id: t.id, kind: t.kind, title: t.title, meta: t.meta, due: t.due, urgent: t.urgent }; }),
         liveClass: liveSess && liveSess.state === 'in-class' ? { name: liveSess.entry.name, room: liveSess.entry.room || '', remainMin: liveSess.remainMin } : null,
         nextClass: nextClsObj,
         nextExam: nextEx ? { name: nextEx.course, date: nextEx.date || '', time: nextEx.time || '', room: nextEx.room || '', countdown: examCountdown(nextEx) } : null
@@ -1655,6 +1658,27 @@
         leadAt: startAt - 45 * 60000,
         startAt: startAt,
         endAt: endAt
+      });
+    });
+    // F1 作业 <=2h 临期警示实况胶囊（自动路由至 glassclass_urgent_ddl 灵动环渠道）
+    var ddlCands = [];
+    (REMOTE.todos || []).forEach(function (t) { if (!t.done && (t.dueAt || t.endAt)) ddlCands.push({ id: t.id || t.title, title: t.title, course: t.courseName || '畅课作业', dueIso: t.dueAt || t.endAt }); });
+    (db.assignments || []).forEach(function (a) { if (a.status !== 'done' && a.dueAt) ddlCands.push({ id: a.id || a.title, title: a.title, course: courseNameById(a.courseId) || '本地作业', dueIso: a.dueAt }); });
+    ddlCands.forEach(function (it) {
+      var dueMs = new Date(it.dueIso).getTime();
+      if (!Number.isFinite(dueMs) || dueMs <= nowMs + 60000 || dueMs > nowMs + 48 * 3600000) return;
+      var leadAt = Math.max(nowMs - 5000, dueMs - 2 * 3600000);
+      out.push({
+        id: 'cap_ddl_' + shortDigest(String(it.id || it.title || '') + '_' + dueMs),
+        kind: 'ddl',
+        course: String(it.title || '临期作业'),
+        room: String(it.course || '畅课作业'),
+        teacher: '',
+        seat: '',
+        timeText: fmt(it.dueIso) + ' 截止',
+        leadAt: leadAt,
+        startAt: leadAt,
+        endAt: dueMs
       });
     });
     out.sort(function (a, b) { return a.startAt - b.startAt; });
@@ -5896,10 +5920,34 @@
             '<div class="chips" style="margin-bottom:8px">' +
               '<button type="button" class="chip" data-act="capsule-preview" data-phase="pre">预览课前胶囊</button>' +
               '<button type="button" class="chip" data-act="capsule-preview" data-phase="live">预览上课进度</button>' +
+              '<button type="button" class="chip" data-act="capsule-preview" data-phase="ddl">预览临期 DDL</button>' +
+              '<button type="button" class="chip" data-act="capsule-preview" data-phase="progress">预览下载进度</button>' +
               '<button type="button" class="chip" data-act="capsule-dismiss">收起</button>' +
               '<button type="button" class="chip" data-act="open-live-notif-settings">实况权限</button>' +
             '</div>' +
-            '<p class="note-line" style="margin:0 0 10px">魅族 Flyme 12：点「实况权限」开启「实况通知」与锁屏显示，课前自动弹出状态栏药丸，展开可一键扫码签到，下课自动收起。</p>' +
+            '<p class="note-line" style="margin:0 0 10px">魅族 Flyme 12：点「实况权限」开启「实况通知」与锁屏显示，课前/2h 临期 DDL/下载进度均支持状态栏药丸，课间 20 分钟内自动无缝接力下节教室。</p>' +
+            '<div class="meizu-hub">' +
+              '<div class="meizu-hub-head"><b>魅族 21 · Flyme 12.7 深度适配中心</b><span class="src is-blue">' + (capInfo.supportsMengine ? 'mEngine Ultra' : 'Flyme 12') + '</span></div>' +
+              '<div class="field-row"><span>Aicy 灵动环绑定（2h 紧急 DDL 渠道）</span><button type="button" class="mini is-solid" data-act="open-flyme-channel" data-channel="glassclass_urgent_ddl">渠道设置</button></div>' +
+              '<div class="field-row"><span>Flyme 自由小窗 · 独立闪念随记</span><button type="button" class="mini" data-act="open-quick-note-win">打开小窗</button></div>' +
+              '<div class="field-row" style="flex-direction:column;align-items:stretch;gap:6px"><span>mEngine 602mm³ 线性马达触感词典</span>' +
+                '<div class="chips">' +
+                  '<button type="button" class="chip" data-act="test-mengine" data-kind="crown">表冠刻度</button>' +
+                  '<button type="button" class="chip" data-act="test-mengine" data-kind="confirm">解压确认</button>' +
+                  '<button type="button" class="chip" data-act="test-mengine" data-kind="reject">低频阻尼</button>' +
+                  '<button type="button" class="chip" data-act="test-mengine" data-kind="capsule">实况轻振</button>' +
+                '</div>' +
+              '</div>' +
+              '<div class="field-row" style="flex-direction:column;align-items:stretch;gap:6px"><span>Flyme 场景智能 / 背敲快捷指令协议（点此复制）</span>' +
+                '<div class="chips">' +
+                  '<button type="button" class="chip" data-act="copy-deeplink" data-uri="glassclass://scan">扫码签到</button>' +
+                  '<button type="button" class="chip" data-act="copy-deeplink" data-uri="glassclass://next">今日课表</button>' +
+                  '<button type="button" class="chip" data-act="copy-deeplink" data-uri="glassclass://quicknote">闪念小窗</button>' +
+                  '<button type="button" class="chip" data-act="copy-deeplink" data-uri="glassclass://exam">考试复习台</button>' +
+                '</div>' +
+              '</div>' +
+              '<p class="note-line" style="margin:4px 0 0">已注册全局划词「存入 GlassClass 随记」、微信群 PDF/照片系统分享归档，以及控制中心第 2 颗「下节课状态」实时磁贴。</p>' +
+            '</div>' +
             (function () {
               var battOk = !(window.GlassClassHost && window.GlassClassHost.isIgnoringBatteryOptimizations) || !!window.GlassClassHost.isIgnoringBatteryOptimizations();
               return '<div class="field-row"><span>后台保活准点率（防 Flyme 冻结胶囊）</span>' +
@@ -8510,10 +8558,50 @@
         var sRoom = (ttSample && ttSample.room) || 'WM3102';
         if (window.GlassClassHost && window.GlassClassHost.previewLiveCapsule) {
           var okCap = window.GlassClassHost.previewLiveCapsule(ph, sCourse, sRoom);
-          toast(okCap ? (ph === 'live' ? '已发送「上课中」实况胶囊（90秒自动收起）' : '已发送「即将上课」实况胶囊（90秒自动收起）') : '请先授予通知与实况通知权限');
+          var phMsg = ph === 'live' ? '已发送「上课中」实况胶囊（90秒自动收起）'
+            : (ph === 'ddl' ? '已发送「2h 临期 DDL」警示胶囊（走灵动环渠道）'
+              : (ph === 'progress' ? '已发送「下载进度」实况胶囊（不覆盖上课胶囊）' : '已发送「即将上课」实况胶囊（90秒自动收起）'));
+          toast(okCap ? phMsg : '请先授予通知与实况通知权限');
         } else {
           toast('请在魅族 21 安装新版 APK 后预览系统状态栏胶囊');
         }
+        return;
+      }
+      if (a === 'open-flyme-channel') {
+        var chId = el.dataset.channel || 'glassclass_urgent_ddl';
+        if (window.GlassClassHost && window.GlassClassHost.openFlymeChannelSettings) {
+          window.GlassClassHost.openFlymeChannelSettings(chId);
+        } else if (window.GlassClassHost && window.GlassClassHost.openLiveNotificationSettings) {
+          window.GlassClassHost.openLiveNotificationSettings();
+        } else {
+          toast('请在魅族 21 系统设置中开启「2小时临期 DDL」灵动环灯效');
+        }
+        return;
+      }
+      if (a === 'open-quick-note-win') {
+        haptic('tick');
+        var liveNow = getLiveClassSession();
+        var qCourse = (liveNow && liveNow.entry && liveNow.entry.name) || '';
+        if (window.GlassClassHost && window.GlassClassHost.openQuickNoteWindow) {
+          window.GlassClassHost.openQuickNoteWindow(qCourse, '');
+        } else {
+          openNoteEditor(null, null);
+        }
+        return;
+      }
+      if (a === 'test-mengine') {
+        var mk = el.dataset.kind || 'crown';
+        haptic(mk);
+        toast('mEngine 触感已触发：' + (mk === 'crown' ? '机械表冠刻度' : mk === 'confirm' ? '两段解压确认' : mk === 'reject' ? '低频阻尼' : '实况轻振'));
+        return;
+      }
+      if (a === 'copy-deeplink') {
+        var dlUri = el.dataset.uri || 'glassclass://scan';
+        haptic('confirm');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(dlUri).catch(function () {});
+        }
+        toast('已复制协议 ' + dlUri + '（可粘贴进 Flyme 场景智能/快捷指令）');
         return;
       }
       if (a === 'capsule-dismiss') {
@@ -9401,6 +9489,69 @@
   };
   window.__GC_READER_SYNC__ = function () {
     if (page === 'course' || page === 'resources' || page === 'sprint') requestBackgroundRender();
+  };
+  window.__GC_FREEFORM__ = function (isFreeform) {
+    try {
+      document.body.classList.toggle('is-freeform', !!isFreeform);
+    } catch (e) { }
+  };
+  window.__GC_QUICK_NOTES__ = function (rawJson) {
+    try {
+      var parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+      var list = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+      var added = 0, fcCount = 0;
+      list.forEach(function (it) {
+        if (!it) return;
+        var body = String(it.body || '').trim();
+        var photo = String(it.photoDataUrl || '');
+        if (!body && !photo) return;
+        var cid = '';
+        if (it.courseName) {
+          var mc = matchCourseByName(it.courseName);
+          if (mc && mc.id) cid = String(mc.id);
+        }
+        var title = String(it.title || body.slice(0, 18) || '闪念随记').trim();
+        var saved = S.add(db, 'notes', { title: title, body: body, courseId: cid });
+        if (saved && saved.id && photo) setNotePhotos(saved.id, [photo]);
+        added++;
+        if (it.makeFlashcard && body) {
+          addFlashcards([{ course: it.courseName || '通用', q: title, a: body }]);
+          fcCount++;
+        }
+      });
+      if (added > 0) {
+        persist();
+        render();
+        toast('已同步 ' + added + ' 条闪念随记' + (fcCount ? ('（含 ' + fcCount + ' 张闪卡）') : ''));
+      }
+      return added;
+    } catch (e) { return 0; }
+  };
+  window.__GC_WIDGET_TOGGLES__ = function (rawJson) {
+    try {
+      var parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+      var list = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+      var changed = 0;
+      list.forEach(function (it) {
+        if (!it) return;
+        var id = String(it.id || ''), title = String(it.title || ''), kind = String(it.kind || '');
+        if (kind === 'assignment' || (!kind && id)) {
+          var a = (db.assignments || []).find(function (x) { return (id && String(x.id) === id) || (!id && x.title === title); });
+          if (a && a.status !== 'done') { S.update(db, 'assignments', a.id, { status: 'done' }); changed++; return; }
+        }
+        var td = (db.todos || []).find(function (x) { return (id && String(x.id) === id) || (!id && x.title === title); });
+        if (td && !td.done) { S.update(db, 'todos', td.id, { done: true }); changed++; return; }
+        var rt = (REMOTE.todos || []).find(function (x) { return (id && String(x.id) === id) || (x.title === title); });
+        if (rt && !rt.done) { rt.done = true; changed++; }
+      });
+      if (changed > 0) {
+        persist();
+        syncDesktopWidget();
+        render();
+        toast('已同步桌面微件完成的 ' + changed + ' 项任务');
+      }
+      return changed;
+    } catch (e) { return 0; }
   };
   window.__GC_LIVE_NOTES__ = function (rawJson) {
     try {
