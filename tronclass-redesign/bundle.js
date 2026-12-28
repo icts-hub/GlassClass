@@ -945,3 +945,730 @@ Object.assign(window.GC, {SCHEMA_VERSION: typeof SCHEMA_VERSION !== 'undefined' 
 
 window.GC.store = { load: window.GC.load, save: window.GC.save, add: window.GC.add, update: window.GC.update, remove: window.GC.remove, exportJSON: window.GC.exportJSON, importJSON: window.GC.importJSON, wipe: window.GC.wipe, SCHEMA_VERSION: window.GC.SCHEMA_VERSION };
 })();
+/* === GC_MODULES_START === */
+/* ===== modules/crypto-backup.js ===== */
+/* GlassClass Module: AES-256-GCM PBKDF2 Encrypted Backup Envelope */
+(function (GC) {
+  'use strict';
+
+  var MAGIC = 'GLASSCLASS_ENC_V1';
+  var ITERATIONS = 120000;
+
+  function getSubtle() {
+    var c = (typeof globalThis !== 'undefined' && globalThis.crypto) || (typeof window !== 'undefined' && window.crypto);
+    return (c && c.subtle) ? { crypto: c, subtle: c.subtle } : null;
+  }
+
+  function toBase64(bytes) {
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    if (typeof btoa === 'function') return btoa(bin);
+    return Buffer.from(bytes).toString('base64');
+  }
+
+  function fromBase64(b64) {
+    if (typeof atob === 'function') {
+      var bin = atob(b64);
+      var out = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+    return new Uint8Array(Buffer.from(b64, 'base64'));
+  }
+
+  function utf8Encode(str) {
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str);
+    return new Uint8Array(Buffer.from(String(str), 'utf8'));
+  }
+
+  function utf8Decode(bytes) {
+    if (typeof TextDecoder !== 'undefined') return new TextDecoder().decode(bytes);
+    return Buffer.from(bytes).toString('utf8');
+  }
+
+  function isEncryptedBackup(rawText) {
+    try {
+      var obj = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;
+      return !!(obj && obj.magic === MAGIC && obj.salt && obj.iv && obj.ct);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function deriveAesKey(api, passphrase, salt) {
+    var baseKey = await api.subtle.importKey('raw', utf8Encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+    return api.subtle.deriveKey(
+      { name: 'PBKDF2', salt: salt, iterations: ITERATIONS, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  }
+
+  async function encryptBackup(plainObj, passphrase) {
+    var pass = String(passphrase || '');
+    if (pass.length < 4) throw new Error('加密口令至少需要 4 位字符');
+    var api = getSubtle();
+    if (!api) throw new Error('当前环境不支持 WebCrypto AES-GCM 加密');
+    var salt = api.crypto.getRandomValues(new Uint8Array(16));
+    var iv = api.crypto.getRandomValues(new Uint8Array(12));
+    var key = await deriveAesKey(api, pass, salt);
+    var plainBytes = utf8Encode(typeof plainObj === 'string' ? plainObj : JSON.stringify(plainObj));
+    var ctBuf = await api.subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, plainBytes);
+    return JSON.stringify({
+      magic: MAGIC,
+      kdf: 'PBKDF2-SHA256',
+      iter: ITERATIONS,
+      salt: toBase64(salt),
+      iv: toBase64(iv),
+      ct: toBase64(new Uint8Array(ctBuf))
+    }, null, 2);
+  }
+
+  async function decryptBackup(rawText, passphrase) {
+    var obj = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;
+    if (!obj || obj.magic !== MAGIC) return obj;
+    var pass = String(passphrase || '');
+    if (!pass) throw new Error('此备份已加密，请输入导出时设置的口令');
+    var api = getSubtle();
+    if (!api) throw new Error('当前环境不支持 WebCrypto AES-GCM 解密');
+    try {
+      var salt = fromBase64(obj.salt);
+      var iv = fromBase64(obj.iv);
+      var ct = fromBase64(obj.ct);
+      var key = await deriveAesKey(api, pass, salt);
+      var plainBuf = await api.subtle.decrypt({ name: 'AES-GCM', iv: iv }, key, ct);
+      return JSON.parse(utf8Decode(new Uint8Array(plainBuf)));
+    } catch (e) {
+      throw new Error('口令错误或加密备份文件已损坏');
+    }
+  }
+
+  GC.CryptoBackup = {
+    MAGIC: MAGIC,
+    isEncryptedBackup: isEncryptedBackup,
+    encryptBackup: encryptBackup,
+    decryptBackup: decryptBackup
+  };
+})(window.GC = window.GC || {});
+
+/* ===== modules/error-boundary.js ===== */
+/* GlassClass Module: Page & Section Error Boundary */
+(function (GC) {
+  'use strict';
+
+  function escHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+
+  function safeRenderHtml(sectionName, renderFn, onError) {
+    try {
+      return renderFn();
+    } catch (err) {
+      var msg = (err && (err.message || String(err))) || '未知渲染错误';
+      var stack = (err && err.stack) ? String(err.stack).split('\n').slice(0, 4).join(' | ') : '';
+      if (typeof onError === 'function') {
+        try { onError(sectionName, msg, stack); } catch (e2) { }
+      }
+      return '<div class="ap-card err-boundary-card" role="alert" data-err-section="' + escHtml(sectionName) + '">' +
+        '<div class="err-boundary-hd"><strong>模块异常已隔离 · ' + escHtml(sectionName) + '</strong>' +
+        '<span class="pill-tag is-warn">安全兜底</span></div>' +
+        '<p class="err-boundary-msg">' + escHtml(msg) + '</p>' +
+        '<div class="err-boundary-actions">' +
+          '<button type="button" class="mini is-solid" data-act="err-retry-render">重新渲染</button>' +
+          '<button type="button" class="mini is-neutral" data-act="export-diagnostics">导出诊断</button>' +
+        '</div>' +
+      '</div>';
+    }
+  }
+
+  GC.ErrorBoundary = {
+    safeRenderHtml: safeRenderHtml
+  };
+})(window.GC = window.GC || {});
+
+/* ===== modules/ota-semver.js ===== */
+/* GlassClass Module: OTA SemVer, Mirror & Dual-Layer Manifest Evaluator */
+(function (GC) {
+  'use strict';
+
+  function compareSemVer(a, b) {
+    var pa = String(a || '').trim().replace(/^v/i, '').split('.');
+    var pb = String(b || '').trim().replace(/^v/i, '').split('.');
+    var len = Math.max(pa.length, pb.length);
+    for (var i = 0; i < len; i++) {
+      var na = parseInt(String(pa[i] || '0').replace(/[^0-9].*$/, ''), 10) || 0;
+      var nb = parseInt(String(pb[i] || '0').replace(/[^0-9].*$/, ''), 10) || 0;
+      if (na !== nb) return na > nb ? 1 : -1;
+    }
+    return 0;
+  }
+
+  function normalizeMirrorUrl(rawUrl, mirrorPrefix) {
+    var u = String(rawUrl || '').trim();
+    var m = String(mirrorPrefix || '').trim();
+    if (!m || !/^https:\/\//i.test(m)) return u;
+    if (/^https:\/\/(github\.com|raw\.githubusercontent\.com|objects\.githubusercontent\.com)\//i.test(u)) {
+      if (m.charAt(m.length - 1) !== '/') m += '/';
+      return m + u;
+    }
+    return u;
+  }
+
+  function parseGitHubReleaseToManifest(rel, defaultRepo) {
+    if (!rel || typeof rel !== 'object') return null;
+    var tag = String(rel.tag_name || '').trim().replace(/^v/i, '');
+    var out = {
+      schema: 1,
+      repo: defaultRepo || 'icts-hub/GlassClass',
+      versionName: tag,
+      versionCode: 0,
+      webVersion: tag ? (tag + '.1') : '',
+      minNativeCode: 1,
+      publishedAt: String(rel.published_at || ''),
+      changelog: String(rel.body || ''),
+      apk: null,
+      web: null
+    };
+    (rel.assets || []).forEach(function (a) {
+      if (!a || !a.name || !a.browser_download_url) return;
+      var low = String(a.name).toLowerCase();
+      var sha = String(a.digest || '').replace(/^sha256:/i, '');
+      if (low.endsWith('.apk') && !out.apk) {
+        out.apk = { name: a.name, url: a.browser_download_url, sha256: sha, size: Number(a.size || 0) };
+      } else if (low.endsWith('.zip') && low.indexOf('web') > -1 && !out.web) {
+        out.web = { name: a.name, url: a.browser_download_url, sha256: sha, size: Number(a.size || 0) };
+      }
+    });
+    return out;
+  }
+
+  function evaluateOtaManifest(rawManifest, localVer, defaultRepo) {
+    var cur = localVer || { versionCode: 1, versionName: '0.17.0', activeWebVersion: '0.17.0.1' };
+    var m = (rawManifest && rawManifest.tag_name && Array.isArray(rawManifest.assets))
+      ? parseGitHubReleaseToManifest(rawManifest, defaultRepo)
+      : rawManifest;
+    if (!m || typeof m !== 'object') return { ok: false, updateKind: 'none', apkAvailable: false, webAvailable: false };
+    var curCode = Number(cur.versionCode || 1);
+    var curName = String(cur.versionName || '0.17.0');
+    var curWeb = String(cur.activeWebVersion || (curName + '.1'));
+    var remCode = Number(m.versionCode || 0);
+    var remName = String(m.versionName || '').replace(/^v/i, '');
+    var remWeb = String(m.webVersion || '').replace(/^v/i, '');
+    var remMinNative = Number(m.minNativeCode || 1);
+    var apkObj = m.apk || (m.apkUrl ? { url: m.apkUrl, sha256: m.apkSha256 || '', size: Number(m.apkSize || 0) } : null);
+    var webObj = m.web || (m.webBundleUrl ? { url: m.webBundleUrl, sha256: m.webSha256 || '', size: Number(m.webSize || 0) } : null);
+
+    var apkAvailable = !!(apkObj && apkObj.url && (
+      (remCode > 0 && remCode > curCode) || (remName && compareSemVer(remName, curName) > 0)
+    ));
+    var webAvailable = !apkAvailable && !!(webObj && webObj.url && remMinNative <= curCode && remWeb && compareSemVer(remWeb, curWeb) > 0);
+    var updateKind = apkAvailable ? 'apk' : (webAvailable ? 'web' : 'none');
+    return {
+      ok: true,
+      updateKind: updateKind,
+      apkAvailable: apkAvailable,
+      webAvailable: webAvailable,
+      current: cur,
+      remote: m,
+      changelog: String(m.changelog || ''),
+      publishedAt: String(m.publishedAt || ''),
+      apk: apkObj,
+      web: webObj
+    };
+  }
+
+  GC.OtaSemver = {
+    compareSemVer: compareSemVer,
+    normalizeMirrorUrl: normalizeMirrorUrl,
+    parseGitHubReleaseToManifest: parseGitHubReleaseToManifest,
+    evaluateOtaManifest: evaluateOtaManifest
+  };
+})(window.GC = window.GC || {});
+
+/* ===== modules/school-adapters.js ===== */
+/* GlassClass Module: Pluggable Multi-University School Adapter Registry */
+(function (GC) {
+  'use strict';
+
+  var ADAPTER_KEY = 'glassclass.school_adapter.v1';
+
+  var PRESETS = [
+    {
+      id: 'chd-eams',
+      name: '长安大学（默认）',
+      systemType: 'eams',
+      systemLabel: '树维 EAMS + 畅课',
+      tronclassUrl: 'https://course-online.chd.edu.cn',
+      eamsUrl: 'https://bkjw.chd.edu.cn/eams/courseTableForStd.action',
+      bellStarts: ['08:00', '08:55', '10:10', '11:05', '14:00', '14:55', '16:00', '16:55', '19:00', '19:55'],
+      periodMinutes: 45,
+      totalWeeks: 20
+    },
+    {
+      id: 'generic-eams',
+      name: '通用树维 EAMS 高校',
+      systemType: 'eams',
+      systemLabel: '树维 EAMS',
+      tronclassUrl: '',
+      eamsUrl: '',
+      bellStarts: ['08:00', '08:55', '10:10', '11:05', '14:00', '14:55', '16:00', '16:55', '19:00', '19:55', '20:50', '21:40'],
+      periodMinutes: 45,
+      totalWeeks: 20
+    },
+    {
+      id: 'generic-zfsoft',
+      name: '通用正方教务（JWGLXT）',
+      systemType: 'zfsoft',
+      systemLabel: '正方新版教务',
+      tronclassUrl: '',
+      eamsUrl: '',
+      bellStarts: ['08:00', '08:50', '10:00', '10:50', '14:00', '14:50', '16:00', '16:50', '19:00', '19:50', '20:40', '21:30'],
+      periodMinutes: 45,
+      totalWeeks: 20
+    },
+    {
+      id: 'generic-qz',
+      name: '通用强智教务（JSXSD）',
+      systemType: 'qz',
+      systemLabel: '强智教务',
+      tronclassUrl: '',
+      eamsUrl: '',
+      bellStarts: ['08:00', '08:55', '10:10', '11:05', '14:30', '15:25', '16:30', '17:25', '19:30', '20:25', '21:15', '22:05'],
+      periodMinutes: 45,
+      totalWeeks: 20
+    }
+  ];
+
+  function listPresets() {
+    return PRESETS.map(function (p) { return Object.assign({}, p, { bellStarts: p.bellStarts.slice() }); });
+  }
+
+  function findPreset(id) {
+    for (var i = 0; i < PRESETS.length; i++) {
+      if (PRESETS[i].id === id) return Object.assign({}, PRESETS[i], { bellStarts: PRESETS[i].bellStarts.slice() });
+    }
+    return Object.assign({}, PRESETS[0], { bellStarts: PRESETS[0].bellStarts.slice() });
+  }
+
+  function validateAdapterJson(raw) {
+    var obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!obj || typeof obj !== 'object') throw new Error('适配规则必须为 JSON 对象');
+    var name = String(obj.name || '').trim();
+    if (!name) throw new Error('缺少院校名称字段 name');
+    var sys = String(obj.systemType || 'eams').trim().toLowerCase();
+    if (['eams', 'zfsoft', 'qz', 'custom'].indexOf(sys) < 0) {
+      throw new Error('systemType 仅支持 eams / zfsoft / qz / custom');
+    }
+    var bells = Array.isArray(obj.bellStarts) && obj.bellStarts.length >= 4
+      ? obj.bellStarts.map(function (t) { return String(t || '').trim(); }).filter(function (t) { return /^\d{1,2}:\d{2}$/.test(t); })
+      : PRESETS[0].bellStarts.slice();
+    return {
+      id: String(obj.id || ('custom-' + Date.now())),
+      name: name,
+      systemType: sys,
+      systemLabel: String(obj.systemLabel || sys.toUpperCase()),
+      tronclassUrl: String(obj.tronclassUrl || '').trim().replace(/\/+$/, ''),
+      eamsUrl: String(obj.eamsUrl || '').trim(),
+      bellStarts: bells,
+      periodMinutes: Math.max(30, Math.min(90, Number(obj.periodMinutes) || 45)),
+      totalWeeks: Math.max(12, Math.min(28, Number(obj.totalWeeks) || 20))
+    };
+  }
+
+  function readActiveAdapter(storage) {
+    try {
+      var raw = storage && storage.getItem(ADAPTER_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && parsed.name) return validateAdapterJson(parsed);
+      }
+    } catch (e) { }
+    return findPreset('chd-eams');
+  }
+
+  function saveActiveAdapter(storage, adapterOrId) {
+    var cfg = typeof adapterOrId === 'string' ? findPreset(adapterOrId) : validateAdapterJson(adapterOrId);
+    if (storage) {
+      try { storage.setItem(ADAPTER_KEY, JSON.stringify(cfg)); } catch (e) { }
+    }
+    return cfg;
+  }
+
+  GC.SchoolAdapters = {
+    ADAPTER_KEY: ADAPTER_KEY,
+    listPresets: listPresets,
+    findPreset: findPreset,
+    validateAdapterJson: validateAdapterJson,
+    readActiveAdapter: readActiveAdapter,
+    saveActiveAdapter: saveActiveAdapter
+  };
+})(window.GC = window.GC || {});
+
+/* ===== modules/storage-manager.js ===== */
+/* GlassClass Module: Storage Manager, Quota Guard, LRU Cache & IndexedDB Media Offload */
+(function (GC) {
+  'use strict';
+
+  var ALL_STORAGE_KEYS = [
+    'glassclass.db.v1',
+    'glassclass.wallpaper.v1',
+    'glassclass.palette.v1',
+    'glassclass.timetable.v1',
+    'glassclass.exams.v1',
+    'glassclass.reminders.v1',
+    'glassclass.grades.v1',
+    'glassclass.receipts.v1',
+    'glassclass.hwprefs.v1',
+    'glassclass.flashcards.v1',
+    'glassclass.ai.v1',
+    'glassclass.notephotos.v1',
+    'glassclass.swr.v1',
+    'glassclass.offline_cw.v1',
+    'glassclass.freerooms.v1',
+    'glassclass.schedule.v1',
+    'glassclass.onboard.v1',
+    'glassclass.reader.v1',
+    'glassclass.sprint.v1',
+    'glassclass.term_archives.v1',
+    'glassclass.course_cache.v1',
+    'glassclass.diff_snap.v1',
+    'glassclass.diff_badges.v1',
+    'glassclass.course_prefs.v1',
+    'glassclass.school_adapter.v1',
+    'glassclass.draft.note.v1',
+    'glassclass.draft.hw.v1',
+    'glassclass.ota.lastCheck',
+    'glassclass.ota.dismissed',
+    'glassclass.sandbox.v1'
+  ];
+
+  var CACHE_ONLY_KEYS = [
+    'glassclass.swr.v1',
+    'glassclass.course_cache.v1',
+    'glassclass.freerooms.v1',
+    'glassclass.diff_snap.v1',
+    'glassclass.diff_badges.v1'
+  ];
+
+  var MEDIA_KEYS = [
+    'glassclass.wallpaper.v1',
+    'glassclass.notephotos.v1'
+  ];
+
+  var QUOTA_ESTIMATE_BYTES = 5 * 1024 * 1024;
+  var COURSE_CACHE_KEY = 'glassclass.course_cache.v1';
+  var COURSE_CACHE_MAX = 12;
+
+  function byteLen(str) {
+    if (!str) return 0;
+    return String(str).length * 2;
+  }
+
+  function pruneCourseCache(storage, maxEntries) {
+    if (!storage) return 0;
+    var limit = typeof maxEntries === 'number' ? maxEntries : COURSE_CACHE_MAX;
+    try {
+      var raw = storage.getItem(COURSE_CACHE_KEY);
+      if (!raw) return 0;
+      var map = JSON.parse(raw);
+      if (!map || typeof map !== 'object') return 0;
+      var keys = Object.keys(map);
+      if (keys.length <= limit) return 0;
+      keys.sort(function (a, b) {
+        return Number((map[b] && map[b].at) || 0) - Number((map[a] && map[a].at) || 0);
+      });
+      var next = {};
+      for (var i = 0; i < Math.min(limit, keys.length); i++) next[keys[i]] = map[keys[i]];
+      var removed = keys.length - Object.keys(next).length;
+      if (limit <= 0) storage.removeItem(COURSE_CACHE_KEY);
+      else storage.setItem(COURSE_CACHE_KEY, JSON.stringify(next));
+      return removed;
+    } catch (e) {
+      try { storage.removeItem(COURSE_CACHE_KEY); } catch (e2) { }
+      return 1;
+    }
+  }
+
+  function safeSetItem(storage, key, value) {
+    if (!storage) return false;
+    try {
+      storage.setItem(key, value);
+      return true;
+    } catch (err) {
+      // QuotaExceededError recovery: progressively evict caches
+      try {
+        pruneCourseCache(storage, 4);
+        storage.setItem(key, value);
+        return true;
+      } catch (err2) {
+        try {
+          storage.removeItem(COURSE_CACHE_KEY);
+          storage.removeItem('glassclass.swr.v1');
+          storage.removeItem('glassclass.freerooms.v1');
+          storage.setItem(key, value);
+          return true;
+        } catch (err3) {
+          return false;
+        }
+      }
+    }
+  }
+
+  function getUsageStats(storage) {
+    var total = 0, media = 0, cache = 0, core = 0;
+    var breakdown = [];
+    if (storage) {
+      var seen = {};
+      var keys = ALL_STORAGE_KEYS.slice();
+      try {
+        for (var i = 0; i < storage.length; i++) {
+          var k = storage.key(i);
+          if (k && k.indexOf('glassclass.') === 0 && keys.indexOf(k) < 0) keys.push(k);
+        }
+      } catch (e) { }
+      keys.forEach(function (k) {
+        if (seen[k]) return;
+        seen[k] = true;
+        var val = '';
+        try { val = storage.getItem(k) || ''; } catch (e) { }
+        if (!val) return;
+        var bytes = byteLen(k) + byteLen(val);
+        total += bytes;
+        if (MEDIA_KEYS.indexOf(k) >= 0) media += bytes;
+        else if (CACHE_ONLY_KEYS.indexOf(k) >= 0) cache += bytes;
+        else core += bytes;
+        breakdown.push({ key: k, bytes: bytes });
+      });
+    }
+    breakdown.sort(function (a, b) { return b.bytes - a.bytes; });
+    return {
+      totalBytes: total,
+      mediaBytes: media,
+      cacheBytes: cache,
+      coreBytes: core,
+      quotaBytes: QUOTA_ESTIMATE_BYTES,
+      pct: Math.min(100, Math.round((total / QUOTA_ESTIMATE_BYTES) * 100)),
+      topKeys: breakdown.slice(0, 5)
+    };
+  }
+
+  function clearCachesOnly(storage) {
+    var before = getUsageStats(storage).totalBytes;
+    if (storage) {
+      CACHE_ONLY_KEYS.forEach(function (k) {
+        try { storage.removeItem(k); } catch (e) { }
+      });
+    }
+    var after = getUsageStats(storage).totalBytes;
+    return Math.max(0, before - after);
+  }
+
+  /* IndexedDB Media Offload (frees localStorage 5MB quota from base64 covers & note photos) */
+  var IDB_NAME = 'glassclass_media_v1';
+  var IDB_STORE = 'blobs';
+  var idbDb = null;
+  var idbReady = false;
+  var memBlobs = {};
+
+  function openMediaDb(cb) {
+    if (idbDb) { if (cb) cb(idbDb); return; }
+    if (typeof indexedDB === 'undefined') { if (cb) cb(null); return; }
+    try {
+      var req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = function (ev) {
+        var db = ev.target.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+      };
+      req.onsuccess = function (ev) {
+        idbDb = ev.target.result;
+        idbReady = true;
+        if (cb) cb(idbDb);
+      };
+      req.onerror = function () { if (cb) cb(null); };
+    } catch (e) {
+      if (cb) cb(null);
+    }
+  }
+
+  function putMediaBlob(key, value, onDone) {
+    if (value == null || value === '') {
+      delete memBlobs[key];
+    } else {
+      memBlobs[key] = value;
+    }
+    openMediaDb(function (db) {
+      if (!db) { if (onDone) onDone(false); return; }
+      try {
+        var tx = db.transaction(IDB_STORE, 'readwrite');
+        var st = tx.objectStore(IDB_STORE);
+        if (value == null || value === '') st.delete(key);
+        else st.put(value, key);
+        tx.oncomplete = function () { if (onDone) onDone(true); };
+        tx.onerror = function () { if (onDone) onDone(false); };
+      } catch (e) {
+        if (onDone) onDone(false);
+      }
+    });
+  }
+
+  function getMediaBlobSync(key, fallbackStorage, legacyKey) {
+    if (Object.prototype.hasOwnProperty.call(memBlobs, key)) return memBlobs[key];
+    if (fallbackStorage && legacyKey) {
+      try {
+        var raw = fallbackStorage.getItem(legacyKey);
+        if (raw) {
+          memBlobs[key] = raw;
+          return raw;
+        }
+      } catch (e) { }
+    }
+    return '';
+  }
+
+  function hydrateMediaFromIdb(storage, onHydrated) {
+    openMediaDb(function (db) {
+      if (!db) { if (onHydrated) onHydrated(false); return; }
+      try {
+        var tx = db.transaction(IDB_STORE, 'readonly');
+        var st = tx.objectStore(IDB_STORE);
+        var loaded = 0;
+        var checkDone = function () {
+          loaded++;
+          if (loaded === 2) {
+            // Lazy-migrate legacy localStorage media into IndexedDB to free quota
+            try {
+              var legWp = storage && storage.getItem('glassclass.wallpaper.v1');
+              if (legWp && !memBlobs.wallpaper) {
+                memBlobs.wallpaper = legWp;
+                putMediaBlob('wallpaper', legWp, function (ok) {
+                  if (ok && storage) { try { storage.removeItem('glassclass.wallpaper.v1'); } catch (e) { } }
+                });
+              }
+              var legNp = storage && storage.getItem('glassclass.notephotos.v1');
+              if (legNp && !memBlobs.notephotos) {
+                memBlobs.notephotos = legNp;
+                putMediaBlob('notephotos', legNp, function (ok) {
+                  if (ok && storage) { try { storage.removeItem('glassclass.notephotos.v1'); } catch (e) { } }
+                });
+              }
+            } catch (e) { }
+            if (onHydrated) onHydrated(true);
+          }
+        };
+        var r1 = st.get('wallpaper');
+        r1.onsuccess = function () { if (r1.result) memBlobs.wallpaper = r1.result; checkDone(); };
+        r1.onerror = checkDone;
+        var r2 = st.get('notephotos');
+        r2.onsuccess = function () { if (r2.result) memBlobs.notephotos = r2.result; checkDone(); };
+        r2.onerror = checkDone;
+      } catch (e) {
+        if (onHydrated) onHydrated(false);
+      }
+    });
+  }
+
+  function wipeAll(storage) {
+    if (storage) {
+      ALL_STORAGE_KEYS.forEach(function (k) {
+        try { storage.removeItem(k); } catch (e) { }
+      });
+      try {
+        var extra = [];
+        for (var i = 0; i < storage.length; i++) {
+          var k = storage.key(i);
+          if (k && k.indexOf('glassclass.') === 0) extra.push(k);
+        }
+        extra.forEach(function (k) { try { storage.removeItem(k); } catch (e) { } });
+      } catch (e) { }
+    }
+    memBlobs = {};
+    openMediaDb(function (db) {
+      if (!db) return;
+      try {
+        var tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).clear();
+      } catch (e) { }
+    });
+  }
+
+  GC.StorageManager = {
+    ALL_STORAGE_KEYS: ALL_STORAGE_KEYS,
+    CACHE_ONLY_KEYS: CACHE_ONLY_KEYS,
+    COURSE_CACHE_MAX: COURSE_CACHE_MAX,
+    pruneCourseCache: pruneCourseCache,
+    safeSetItem: safeSetItem,
+    getUsageStats: getUsageStats,
+    clearCachesOnly: clearCachesOnly,
+    putMediaBlob: putMediaBlob,
+    getMediaBlobSync: getMediaBlobSync,
+    hydrateMediaFromIdb: hydrateMediaFromIdb,
+    wipeAll: wipeAll,
+    isIdbReady: function () { return idbReady; }
+  };
+})(window.GC = window.GC || {});
+
+/* ===== modules/sync-diff.js ===== */
+/* GlassClass Module: Pure Sync Change Diff Engine */
+(function (GC) {
+  'use strict';
+
+  function normCourseKey(name) {
+    return String(name || '').replace(/[（(][^）)]*[）)]|\s+/g, '').toLowerCase();
+  }
+
+  function diffDomainSnapshot(domain, list, prevMap, badgesIn) {
+    var badges = {
+      newAsg: Object.assign({}, (badgesIn && badgesIn.newAsg) || {}),
+      changedAsg: Object.assign({}, (badgesIn && badgesIn.changedAsg) || {}),
+      newGrades: Object.assign({}, (badgesIn && badgesIn.newGrades) || {}),
+      changedRooms: Object.assign({}, (badgesIn && badgesIn.changedRooms) || {})
+    };
+    var nextMap = {};
+    var hasPrev = !!(prevMap && typeof prevMap === 'object');
+
+    if (domain === 'assignments') {
+      (list || []).forEach(function (t) {
+        if (!t || t.id == null) return;
+        var k = String(t.id);
+        nextMap[k] = { title: String(t.title || ''), dueAt: String(t.dueAt || '') };
+        if (hasPrev) {
+          if (!prevMap[k]) badges.newAsg[k] = '新';
+          else if (prevMap[k].dueAt && nextMap[k].dueAt && prevMap[k].dueAt !== nextMap[k].dueAt) {
+            badges.changedAsg[k] = '时间变更';
+          }
+        }
+      });
+    } else if (domain === 'grades') {
+      (list || []).forEach(function (g) {
+        if (!g || !g.name) return;
+        var k = normCourseKey(g.name) + '@' + String(g.term || '');
+        nextMap[k] = { score: String(g.score) };
+        if (hasPrev) {
+          if (!prevMap[k]) badges.newGrades[k] = '新出分';
+          else if (prevMap[k].score !== nextMap[k].score) badges.newGrades[k] = '分数更新';
+        }
+      });
+    } else if (domain === 'timetable') {
+      (list || []).forEach(function (e) {
+        if (!e || !e.name) return;
+        var ck = normCourseKey(e.name);
+        var k = ck + ':' + String(e.weekday || '') + ':' + String(e.start || '');
+        nextMap[k] = { room: String(e.room || '') };
+        if (hasPrev && prevMap[k] && prevMap[k].room && nextMap[k].room && prevMap[k].room !== nextMap[k].room) {
+          badges.changedRooms[ck] = '教室变更';
+        }
+      });
+    }
+
+    return { nextMap: nextMap, badges: badges, hadBaseline: hasPrev };
+  }
+
+  GC.SyncDiff = {
+    diffDomainSnapshot: diffDomainSnapshot
+  };
+})(window.GC = window.GC || {});
+/* === GC_MODULES_END === */

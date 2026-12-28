@@ -1,20 +1,26 @@
 # GlassClass
 
-一款面向高校畅课（TronClass）与树维教务系统（EAMS，默认适配长安大学 `bkjw.chd.edu.cn`）的 Android 原生混合客户端。采用瑞士国际主义 × 极简排版设计，主打**无卡顿异步原生网络层、全模式课堂签到、应用内全格式文档预览、教务课表与考试自动同步，以及桌面壁纸莫奈取色 4×6 双层微件**。
+一款面向高校畅课（TronClass）与树维教务系统（EAMS，默认适配长安大学 `bkjw.chd.edu.cn`）的 Android 原生混合客户端。采用 **Apple iOS 26 Liquid Glass 悬浮液态玻璃 × 极简排版**设计，深度适配 **魅族 21（Flyme 12.7 / mEngine 线性马达）** 与 **Android 16 Live Updates**，主打无卡顿异步原生网络层、全模式课堂签到、应用内全格式文档阅读器、教务课表/考试/成绩自动同步、原生上课实况胶囊，以及双层 OTA 热更新能力。
 
 ---
 
-## 核心功能一览（v0.16.12）
+## 核心功能一览（v0.17.0）
 
+- **Liquid Glass 悬浮态与莫奈动态配色**：遵循 Apple HIG 层级规范，悬浮胶囊 TabBar、顶部控制胶囊与弹窗使用高通透实时液态玻璃（强/中/弱三档可调），内容卡片与首页保持纯净瓷感高对比度；自定义封面仅置于首页顶部独立横幅，并自动提取莫奈动态色板，支持浅色 / 深色 / 跟随系统与三档阅读字号。
+- **Flyme 12.7 实况胶囊 & Android 16 Live Updates**：课前 15 分钟、上课中（实时进度条）、考试日三阶段自动挂载系统状态栏原生实况胶囊（同时覆盖魅族 Flyme 11/12 协议与 Android 16 `ProgressStyle`）；探测到课堂活跃签到时即时推送高亮签到实况胶囊；支持一键引导加入电池优化白名单与开机 `BootReceiver` 自动恢复。
+- **魅族 mEngine 触感 & 下拉磁贴秒开扫码**：原生桥接 Android `HapticFeedbackConstants` 精细振感；注册系统快捷设置磁贴 `QrQuickTileService`，下拉状态栏 0.3 秒直达二维码签到页。
 - **全模式课堂签到**：数字签到（自动取码兜底）、雷达定位签到（GPS + 手动坐标）、二维码签到（相册识码 / 链接解析）、自助签到，以及设置页只读安全探针。
-- **应用内全格式预览与下载**：无需跳出第三方 App，直接在软件内高清打开 **PPT / PPTX / Word / Excel / PDF / 图片 / 视频 / 音频**（优先畅课 WPS/阿里云/服务端转码 PDF + Android 原生 `PdfRenderer` + 内置 OpenXML 排版兜底）；课件、作业附件与云端资源库均支持原子下载至 `下载/GlassClass/`。
-- **作业详情与多附件提交**：查看老师布置的作业要求与下发附件（支持直接预览/下载），支持本地文件（单文件上限 64MB）与云端资源库多附件直传提交。
-- **教务课表与考试自动同步**：一键导入树维教务课表与已排期考试（自动过滤「时间未安排」），考试直接以朱红卡片排入七日星图并按高校作息精准对齐节次；支持免登录 Cookie 后台静默更新与自动定位当前教学周。
-- **4×6 上下双层桌面微件（桌面壁纸莫奈取色）**：
-  - 上层 `4×4`：完整 7 日周课程表网格 + 高亮考试块（点击直达课程表）
-  - 下层 `4×2`：临近待办与未交作业清单（点击直达作业与待办）
-  - 桌面微件独立提取 Android 系统/壁纸莫奈动态色板（Android 12+ Material You / Android 8.1–11 `WallpaperColors`），不影响软件内部主题配色。
-- **极速零卡顿架构**：原生 60fps 开屏动画层消除冷启动黑屏；4 线程后台异步原生桥接（`callTronclassAsync`）彻底消除 WebView 主线程阻塞。
+- **应用内全格式阅读器（懒渲染防 OOM）**：无需跳出第三方 App，直接在软件内高清打开 **PDF / PPTX / DOCX / XLSX / 图片 / 音视频**；PDF 引擎采用可视视口 ±3 页滑动窗口按需懒渲染（**取消 50 页硬截断，内存降 80%+**），内置**双指捏合缩放（1x–3x）、暖炭黑夜间护眼反色、快捷滑块跳页、原生 `.xlsx` 多工作表渲染**与外部分享；支持页码书签与首页「继续阅读」一键直达。
+- **内置净化课堂直播播放器 + 原生画中画（PiP）**：`LivePlayerActivity` 独立承载课堂直播与回放，内置早期 `fetch`/`XHR` 抓流嗅探与 16:9 画面净化重排，并支持 **Android 16:9 原生画中画小窗（含小窗播放/暂停与快退 15 秒远程控制）**，切出去记随记、看课件不断流。
+- **情境自适应首页 + 设置页 4 分组搜索瘦身**：首页顶部单焦点舞台按实时学业态自动切换（活跃签到 → 课前/上课中 → 72h 考试 → 24h 急交作业 → 日常概览），并支持未登录 15 秒交互沙盒演示；设置页配备实时搜索框与 4 大分类筛选胶囊，消除长列表认知过载。
+- **电脑局域网扫码快传 & 超声波指纹无感续期**：
+  - `LanShareServer` 内置零依赖纯本地 Wi-Fi 快传服务（4 位一次性随机 PIN，关闭即停），电脑浏览器拖拽 PDF/Word 直接送达手机作业附件提交栏；
+  - `BiometricVault` 严格可选开启，基于 AndroidKeyStore 强生物识别硬件密钥（适配魅族 21 超声波指纹），401 会话过期按一下指纹 0.5 秒无感续期。
+- **全链路局部零闪烁刷新、草稿防丢与加密备份**：课表切周、课程置顶/搜索、作业筛选/勾选、成绩排序与随记筛选全部走 `patchPartial` 局部 DOM 更新；随记与作业正文实时自动保存草稿；支持 **PBKDF2 + AES-256-GCM 口令加密备份**、电子回执 PNG 卡片生成、5.5 秒删除撤销条、**IndexedDB 媒体分层存储（防 5MB 配额溢出）**与多校教务插件化适配。
+- **教务课表/考试自动同步与 4×6 实时微件**：一键导入教务课表与已排期考试，自动识别调课/教室变更/新出分 diff 徽标；复用 `AlarmManager` 在每节上下课边界与每日 `00:01` 自动静默刷新 3 个桌面微件。
+- **双层安全 OTA、WebView 崩溃自愈与单飞网络层**：
+  - **Web 热更新 + 离线 RSA-2048 公钥验签**：支持对 `ota-manifest.json` 校验 `SHA256withRSA` 签名防恶意镜像篡改，启动失败自动回滚防变砖；
+  - **韧性底层**：`MainActivity` 支持 Chromium 渲染进程崩溃自动重建（`onRenderProcessGone`）与 Android 13+ 预测性返回（`OnBackInvokedCallback`）；`TronclassClient` 内置 Single-Flight 并发 GET 去重与 3 秒微缓存；`CrashGuard` 自动脱敏落盘原生异常。
 
 ---
 
@@ -81,55 +87,79 @@ GlassClass 对畅课（TronClass）的 4 种课堂签到协议做了完整逆向
 ## 目录结构
 
 ```text
-├── build-apk.ps1                   # Windows 一键编译打包脚本（aapt2 + javac + d8 + zipalign + apksigner）
+├── version.json                          # 全局版本真相源（Native versionCode + Web webVersion + OTA Feed）
+├── build-apk.ps1                         # 一键同步模块、编译打包、Release/Debug 签名与生成 OTA 产物
+├── scripts/
+│   ├── build-bundle.mjs                  # 零构建前端模块同步器（modules/*.js -> bundle.js）
+│   ├── init-release-keystore.ps1         # 正式发布签名密钥库初始化脚本（库外保存）
+│   └── init-ota-signing-key.ps1          # RSA-2048 OTA 清单离线验签密钥对生成脚本
+├── .github/workflows/
+│   └── release.yml                       # GitHub Actions 自动测试、签名编译并发布 GitHub Releases OTA
 ├── project/android-app/
-│   ├── AndroidManifest.xml         # 清单与 4×6 桌面微件注册
+│   ├── AndroidManifest.xml               # 清单、实况权限、电池白名单、画中画、预测返回与快捷磁贴
 │   ├── java/com/glassclass/app/
-│   │   ├── MainActivity.java       # 主宿主、原生 60fps 开屏层、4 线程异步桥接、免登录教务后台同步
-│   │   ├── TronclassClient.java    # 畅课全链路网络层（登录/签到/取码/上传/下载/预览解析）
-│   │   ├── EamsActivity.java       # 树维教务独立 WebView（不注入主应用 Bridge）
-│   │   ├── FilePreviewActivity.java# 应用内全格式预览器（PdfRenderer + OpenXML + 音视频/图片）
-│   │   ├── LivePlayerActivity.java # 课堂直播内置播放器
-│   │   └── TimetableWidgetProvider.java # 4×6 上下双层莫奈取色桌面微件
-│   └── res/                        # 图标、微件布局、主题资源
+│   │   ├── MainActivity.java             # 主宿主、渲染崩溃自愈、预测性返回、4 线程桥接与 mEngine 触感
+│   │   ├── TronclassClient.java          # 畅课全链路网络层（Single-Flight 去重 / 3s 微缓存 / 签到 / 传输）
+│   │   ├── ClassLiveCapsuleReceiver.java # Flyme 12.7 实况胶囊 + Android 16 Live Updates + 微件跨课/零点刷新
+│   │   ├── LanShareServer.java           # 零依赖局域网 4 位 PIN 快传服务端（电脑直传作业附件）
+│   │   ├── BiometricVault.java           # AndroidKeyStore 强生物识别凭据保险库（魅族超声波指纹无感续期）
+│   │   ├── QrQuickTileService.java       # Android 下拉快捷磁贴（0.3s 直达扫码签到）
+│   │   ├── CrashGuard.java               # 全局原生异常脱敏落盘与诊断包对接
+│   │   ├── BootReceiver.java             # 开机恢复上课提醒、静音、实况胶囊与零点微件刷新
+│   │   ├── OtaUpdater.java               # 双层 OTA（RSA-2048 离线验签 + Web 热更回滚保护 + APK 校验安装）
+│   │   ├── EamsActivity.java             # 教务独立 WebView（严格隔离主应用 Bridge）
+│   │   ├── FilePreviewActivity.java      # 应用内懒渲染阅读器（滑动窗口 PDF / 缩放 / 护眼反色 / XLSX / 分享）
+│   │   ├── LivePlayerActivity.java       # 课堂直播内置播放器（早期抓流 + 16:9 净化 + 原生画中画 PiP）
+│   │   └── TimetableWidgetProvider.java  # 4×6 上下双层壁纸莫奈色桌面微件
+│   └── res/                              # 图标、纯白矢量实况图标、OTA 公钥配置、微件布局、主题资源
 └── tronclass-redesign/
-    ├── index.html / glass.css      # 瑞士极简风格界面与样式
-    ├── app.js / bundle.js          # 前端状态机、七日星图、作业/课件/资源库/讨论区/通知
-    ├── eams-query.js               # 教务课表抓取（1-based validWeeks 精确解析）
-    ├── eams-exam-extract.js        # 教务考试抓取（过滤未排期 + 课程名称防误判）
-    └── *.test.js                   # 11 套自动化单元测试（196 用例）
+    ├── index.html / glass.css            # Apple iOS 26 Liquid Glass 悬浮态与极简瓷感样式
+    ├── modules/                          # 6 大独立模块（storage-manager / error-boundary / school-adapters / crypto-backup / ota-semver / sync-diff）
+    ├── app.js / bundle.js                # 情境自适应首页、设置搜索分组、全页面局部刷新与草稿箱
+    ├── eams-query.js / eams-exam-extract.js # 教务课表与考试精准抓取解析
+    └── *.test.js                         # 23 套自动化单元测试套件
 ```
 
 ---
 
-## 本地测试与构建
+## 本地测试、签名与 OTA 发版
 
-### 运行自动化测试（Node.js 20+）
+### 1. 同步模块并运行全套自动化测试（Node.js 20+）
 
 ```powershell
+node scripts/build-bundle.mjs
 cd tronclass-redesign
 npm install
 Get-ChildItem -Filter '*.test.js' | ForEach-Object { node $_.FullName }
 ```
 
-### 编译 Android APK（Windows + Android SDK 35 + JDK 17）
+### 2. 本地编译 Debug / Release APK（Windows + Android SDK 35 + JDK 17）
 
 ```powershell
+# Debug 构建（默认输出 release\GlassClass-0.17.0-debug.apk + Web OTA ZIP + ota-manifest.json）
 powershell -ExecutionPolicy Bypass -File .\build-apk.ps1
+
+# 初始化正式 Release Keystore（仅首次执行，保存在 %LOCALAPPDATA%\glassclass\release.keystore）
+powershell -ExecutionPolicy Bypass -File .\scripts\init-release-keystore.ps1
+
+# 正式 Release 签名构建（也可通过环境变量 GLASSCLASS_KEYSTORE_* 传入）
+powershell -ExecutionPolicy Bypass -File .\build-apk.ps1 `
+  -KeystorePath "$env:LOCALAPPDATA\glassclass\release.keystore" `
+  -KeyAlias "glassclass" `
+  -KsPass "<你的密钥库密码>"
 ```
 
-产物默认输出至 `release\GlassClass-0.16.12-debug.apk`（v2 + v3 签名校验）。
+### 3. GitHub Actions 自动发版（OTA 闭环）
+
+1. 在仓库 `Settings → Secrets and variables → Actions` 配置 3 个 Secret：
+   - `ANDROID_KEYSTORE_BASE64`（正式 `.keystore` 文件的 Base64 编码）
+   - `ANDROID_KEYSTORE_PASS`
+   - `ANDROID_KEY_ALIAS`（如 `glassclass`，可选 `ANDROID_KEY_PASS`）
+2. 更新 [`version.json`](version.json) 中的 `versionName` / `versionCode` / `webVersion` / `releaseNotes`。
+3. 推送与 `versionName` 一致的 tag（如 `git tag v0.17.0 && git push origin v0.17.0`），CI 将自动跑完 21 套测试、编译正式签名 APK、生成 Web 热更新包与 `ota-manifest.json`，并发布至 GitHub Releases 供客户端内直接检查更新。
 
 ---
 
 ## 免责声明
 
 本项目仅供学习交流、客户端体验优化与高校教务/教学平台接口安全研究使用。请遵守所在学校的考勤与信息系统管理规定，不得将本项目用于任何未授权的第三方攻击或违规用途；因使用本项目产生的一切后果由使用者自行承担。
-
----
-
-## 许可协议
-
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
-
-本项目采用 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）：对 Anthropic, PBC 及其关联方与系统以外的任何个人和实体授予宽松的 MIT 风格许可，并明确排除 Anthropic, PBC 及相关模型/爬虫的所有权利。该协议属于自定义源码可用（source-available）协议，非 OSI 认证开源协议。

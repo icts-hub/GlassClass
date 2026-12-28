@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="live_card_ink">#F5F5F7</color>
+    <color name="live_card_sub">#C7C7CC</color>
+    <color name="live_card_muted">#8E8E93</color>
+    <color name="live_card_accent">#409CFF</color>
+    <color name="live_card_pill_bg">#1FFFFFFF</color>
+    <color name="live_card_btn_bg">#1CFFFFFF</color>
+    <color name="live_card_btn_ink">#F5F5F7</color>
+    <color name="live_card_track">#26FFFFFF</color>
+</resources>

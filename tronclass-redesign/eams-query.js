@@ -15,13 +15,21 @@
       }
 
       var idsMatch = formHtml.match(/ids"\s*,\s*"(\d+)"/);
-      var semMatch = formHtml.match(/semesterCalendar\([^)]*value\s*:\s*"(\d+)"/);
-      var ids = idsMatch ? idsMatch[1] : '';
-      var sem = semMatch ? semMatch[1] : '';
+      var domSemEl = (document.forms && document.forms.courseTableForm)
+        ? document.querySelector('input[name="semester.id"], select[name="semester.id"]')
+        : null;
+      var sem = (domSemEl && domSemEl.value && /^\d+$/.test(String(domSemEl.value).trim()))
+        ? String(domSemEl.value).trim()
+        : '';
       if (!sem) {
-        var hidden = formHtml.match(/name="semester\.id"[^>]*value="(\d+)"/);
+        var semMatch = formHtml.match(/semesterCalendar\([^)]*value\s*:\s*["'](\d+)["']/);
+        if (semMatch) sem = semMatch[1];
+      }
+      if (!sem) {
+        var hidden = formHtml.match(/name=["']semester\.id["'][^>]*value=["'](\d+)["']/);
         if (hidden) sem = hidden[1];
       }
+      var ids = idsMatch ? idsMatch[1] : '';
 
       var params = new URLSearchParams();
       params.set('ignoreHead', '1');
@@ -111,24 +119,45 @@
         e.weeks.forEach(function (w) { if (w > total) total = w; });
       });
 
-      var current = 1;
-      var welcomeText = '';
-      try {
-        var welcome = await (await fetch('/eams/home!welcome.action', { credentials: 'include' })).text();
-        welcomeText = welcome;
-      } catch (e) { }
-      if (!welcomeText && document.body) welcomeText = document.body.innerText || '';
-      // welcome 页是 “第<font>9</font>教学周”，必须先剥标签再匹配。
-      var plain = welcomeText
-        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&nbsp;/gi, ' ')
-        .replace(/\s+/g, ' ');
-      var cm = plain.match(/第\s*(\d+)\s*教学周/);
-      if (!cm) cm = plain.match(/第\s*(\d+)\s*周/);
-      if (cm) current = Number(cm[1]);
-      if (!current || current < 1) current = 1;
+      function parseTeachingWeek(rawHtml) {
+        if (!rawHtml) return 0;
+        // 剥离脚本、样式与下拉框，绝不误把周次选择器里的“第1周”或通知公告当成当前教学周
+        var plain = String(rawHtml)
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<select[\s\S]*?<\/select>/gi, ' ')
+          .replace(/<option[\s\S]*?<\/option>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/gi, ' ')
+          .replace(/\s+/g, ' ');
+        var cm = plain.match(/第\s*(\d{1,2})\s*教学周/)
+          || plain.match(/(?:当前|本)\s*(?:为|是)?\s*第?\s*(\d{1,2})\s*教学周/)
+          || plain.match(/教学周\s*[:：]?\s*第?\s*(\d{1,2})\s*周?/);
+        if (cm) {
+          var num = Number(cm[1]);
+          if (num >= 1 && num <= 30) return num;
+        }
+        return 0;
+      }
+
+      var detectedWeek = 0;
+      var welcomePaths = ['/eams/home!welcome.action', '/eams/homeExt.action'];
+      for (var wi2 = 0; wi2 < welcomePaths.length && !detectedWeek; wi2++) {
+        try {
+          var wResp = await fetch(welcomePaths[wi2], { credentials: 'include' });
+          if (wResp && wResp.ok) {
+            var wHtml = await wResp.text();
+            if (!/ids\.chd\.edu\.cn|pwdEncryptSalt|用户登录/.test(wHtml)) {
+              detectedWeek = parseTeachingWeek(wHtml);
+            }
+          }
+        } catch (e) { }
+      }
+      if (!detectedWeek && document.body) {
+        detectedWeek = parseTeachingWeek(document.body.innerHTML || '');
+      }
+      var weekDetected = detectedWeek >= 1;
+      var current = weekDetected ? detectedWeek : 1;
       if (total < current) total = current;
 
       if (!entries.length) {
@@ -138,6 +167,8 @@
       done({
         entries: entries,
         currentWeek: current,
+        weekDetected: weekDetected,
+        semesterId: sem || '',
         totalWeeks: total,
         weekSchema: 2,
         title: '教务课表',

@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/live_card_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingLeft="16dp"
+    android:paddingRight="16dp"
+    android:paddingTop="13dp"
+    android:paddingBottom="13dp">
+
+    <!-- 顶行：状态胶囊标签 + 实时倒计时/剩余时间 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <ImageView
+            android:id="@+id/live_card_icon"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:src="@drawable/ic_capsule_class"
+            android:tint="@color/live_card_accent"
+            android:contentDescription="课程状态图标" />
+
+        <TextView
+            android:id="@+id/live_card_status"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:text="正在上课"
+            android:textColor="@color/live_card_accent"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/live_card_countdown"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/live_card_pill_bg"
+            android:paddingLeft="9dp"
+            android:paddingRight="9dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="剩余 42 分钟"
+            android:textColor="@color/live_card_ink"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:singleLine="true" />
+    </LinearLayout>
+
+    <!-- 课程名称 -->
+    <TextView
+        android:id="@+id/live_card_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="有限元分析及应用"
+        android:textColor="@color/live_card_ink"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:maxLines="2"
+        android:ellipsize="end" />
+
+    <!-- 教室 · 任课教师 / 考场座号 -->
+    <TextView
+        android:id="@+id/live_card_meta_primary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="教室 WM3102 · 张教授"
+        android:textColor="@color/live_card_sub"
+        android:textSize="13sp"
+        android:singleLine="true"
+        android:ellipsize="end" />
+
+    <!-- 时间段 · 节次 · 周次 -->
+    <TextView
+        android:id="@+id/live_card_meta_secondary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="08:00–09:40 · 第1–2节 · 第1–16周"
+        android:textColor="@color/live_card_muted"
+        android:textSize="12sp"
+        android:singleLine="true"
+        android:ellipsize="end" />
+
+    <!-- 课堂进度条（上课中/考试中显示） -->
+    <ProgressBar
+        android:id="@+id/live_card_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="5dp"
+        android:layout_marginTop="9dp"
+        android:max="100"
+        android:progress="35"
+        android:progressDrawable="@drawable/live_card_progress" />
+
+    <!-- 底部一键操作栏 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/live_btn_qr"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1"
+            android:background="@drawable/live_card_action_bg"
+            android:gravity="center"
+            android:text="扫码签到"
+            android:textColor="@color/live_card_accent"
+            android:textSize="12.5sp"
+            android:textStyle="bold"
+            android:singleLine="true" />
+
+        <TextView
+            android:id="@+id/live_btn_open"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/live_card_action_bg"
+            android:gravity="center"
+            android:text="课程详情"
+            android:textColor="@color/live_card_btn_ink"
+            android:textSize="12.5sp"
+            android:textStyle="bold"
+            android:singleLine="true" />
+
+        <TextView
+            android:id="@+id/live_btn_dismiss"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/live_card_action_bg"
+            android:gravity="center"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:text="收起"
+            android:textColor="@color/live_card_muted"
+            android:textSize="12.5sp"
+            android:singleLine="true" />
+    </LinearLayout>
+</LinearLayout>

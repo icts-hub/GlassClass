@@ -21,6 +21,8 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -44,11 +46,31 @@ public class TronclassClient {
     private static final String UA = "GlassClass/0.9.4 (Android)";
     private static final int CONNECT_TIMEOUT = 15000;
     private static final int READ_TIMEOUT = 20000;
+    private static final long GET_CACHE_TTL_MS = 3000L;
+    private static final int GET_CACHE_MAX = 24;
+
+    private static final class CachedResp {
+        final Resp resp;
+        final long expiresAt;
+        CachedResp(Resp r, long exp) { this.resp = r; this.expiresAt = exp; }
+    }
 
     private final CookieManager cookies;
     private final String deviceId;
-    private String baseUrl = null;
+    private volatile String baseUrl = null;
     private volatile String sessionId = null;
+    private volatile long lastSessionExpiredAt = 0L;
+    private final ConcurrentHashMap<String, CompletableFuture<Resp>> inFlightGets = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CachedResp> shortGetCache = new ConcurrentHashMap<>();
+
+    public void invalidateGetCache() {
+        shortGetCache.clear();
+    }
+
+    @JavascriptInterface
+    public long getLastSessionExpiredAt() {
+        return lastSessionExpiredAt;
+    }
 
     public TronclassClient(Context context) {
         CookieStore store = (context == null) ? null : new PersistentCookieStore(context);
@@ -142,24 +164,77 @@ public class TronclassClient {
     }
 
     private Resp request(String method, String url, String body, boolean follow, String contentType) {
-        String currentUrl = url;
-        String currentMethod = method;
-        String currentBody = body;
+        boolean retryableGet = "GET".equalsIgnoreCase(method) && body == null;
+        if (!retryableGet) {
+            shortGetCache.clear();
+            return executeRequestWithRetry(method, url, body, follow, contentType, false);
+        }
+        // Single-Flight 请求去重 + 3 秒微缓存：并发刷新同一接口共享一次网络往返，消除校园网雪崩超时
+        boolean cacheableApi = url != null && url.contains("/api/");
+        String key = (follow ? "F:" : "N:") + url;
+        if (cacheableApi) {
+            CachedResp hit = shortGetCache.get(key);
+            if (hit != null && hit.expiresAt > System.currentTimeMillis()) {
+                return hit.resp;
+            }
+        }
+        CompletableFuture<Resp> created = new CompletableFuture<>();
+        CompletableFuture<Resp> existing = inFlightGets.putIfAbsent(key, created);
+        if (existing != null) {
+            try { return existing.get(); } catch (Exception ignored) { }
+        }
+        try {
+            Resp res = executeRequestWithRetry(method, url, body, follow, contentType, true);
+            if (res != null && (res.code == 401 || res.code == 403)) {
+                lastSessionExpiredAt = System.currentTimeMillis();
+            }
+            if (cacheableApi && res != null && res.code >= 200 && res.code < 300) {
+                if (shortGetCache.size() >= GET_CACHE_MAX) shortGetCache.clear();
+                shortGetCache.put(key, new CachedResp(res, System.currentTimeMillis() + GET_CACHE_TTL_MS));
+            }
+            created.complete(res);
+            return res;
+        } catch (Throwable t) {
+            Resp errResp = new Resp();
+            errResp.code = -1;
+            errResp.body = t.getMessage();
+            created.complete(errResp);
+            return errResp;
+        } finally {
+            inFlightGets.remove(key, created);
+        }
+    }
+
+    private Resp executeRequestWithRetry(String method, String url, String body, boolean follow, String contentType, boolean retryableGet) {
+        int maxAttempts = retryableGet ? 3 : 1;
         Resp r = null;
-        for (int hop = 0; hop <= 12; hop++) {
-            r = requestOnce(currentMethod, currentUrl, currentBody, contentType);
-            r.finalUrl = currentUrl;
-            if (!follow || r.code < 300 || r.code >= 400
-                    || r.location == null || r.location.isEmpty()) {
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+            String currentUrl = url;
+            String currentMethod = method;
+            String currentBody = body;
+            for (int hop = 0; hop <= 12; hop++) {
+                r = requestOnce(currentMethod, currentUrl, currentBody, contentType);
+                r.finalUrl = currentUrl;
+                if (!follow || r.code < 300 || r.code >= 400
+                        || r.location == null || r.location.isEmpty()) {
+                    break;
+                }
+                String next = absolute(currentUrl, r.location);
+                if (next == null || next.equals(currentUrl)) break;
+                if (r.code != 307 && r.code != 308) {
+                    currentMethod = "GET";
+                    currentBody = null;
+                }
+                currentUrl = next;
+            }
+            boolean transientErr = r != null && (r.code == -1 || r.code == 502 || r.code == 503 || r.code == 504);
+            if (!retryableGet || !transientErr || attempt + 1 >= maxAttempts) {
                 return r;
             }
-            String next = absolute(currentUrl, r.location);
-            if (next == null || next.equals(currentUrl)) return r;
-            if (r.code != 307 && r.code != 308) {
-                currentMethod = "GET";
-                currentBody = null;
+            try { Thread.sleep(350L * (attempt + 1)); } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return r;
             }
-            currentUrl = next;
         }
         return r;
     }
@@ -482,9 +557,15 @@ public class TronclassClient {
     public String authState() {
         if (baseUrl == null) return "{\"state\":\"unconfigured\"}";
         Resp r = request("GET", baseUrl + "/api/profile", null, false);
-        String state = (r.code >= 200 && r.code < 300) ? "authenticated"
-                : (r.code == 401 || r.code == 403 || (r.code >= 300 && r.code < 400)) ? "unauthenticated"
-                : "unknown";
+        String bodyTrim = r.body == null ? "" : r.body.trim();
+        String state;
+        if (r.code >= 200 && r.code < 300) {
+            state = bodyTrim.startsWith("{") ? "authenticated" : "unauthenticated";
+        } else if (r.code == 401 || r.code == 403 || (r.code >= 300 && r.code < 400)) {
+            state = "unauthenticated";
+        } else {
+            state = "unknown";
+        }
         return "{\"state\":\"" + state + "\",\"code\":" + r.code + "}";
     }
 
@@ -633,7 +714,9 @@ public class TronclassClient {
             "/api/groups", "/api/group-sets", "/api/notifications", "/api/messages",
             "/api/alert/messages", "/api/shared-resources", "/api/resource-groups",
             "/api/uploads", "/api/public-lives", "/api/resource-file/",
-            "/api/online-videos/", "/api/stat", "/api/statistic"
+            "/api/online-videos/", "/api/live-activities", "/api/live/", "/api/lives",
+            "/api/extension-lives", "/api/lessons", "/api/lesson/", "/api/capture", "/api/replay",
+            "/api/stat", "/api/statistic"
     };
 
     /**

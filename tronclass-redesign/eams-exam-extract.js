@@ -100,13 +100,82 @@
     return [];
   }
 
+  function mergeExams(target, incoming) {
+    if (!Array.isArray(incoming) || !incoming.length) return target;
+    var map = {};
+    target.forEach(function (it) {
+      var k = [clean(it.course), clean(it.date), clean(it.time)].join('|');
+      map[k] = it;
+    });
+    incoming.forEach(function (it) {
+      if (!it || !it.course || !it.date) return;
+      var k = [clean(it.course), clean(it.date), clean(it.time)].join('|');
+      if (!map[k]) {
+        map[k] = it;
+        target.push(it);
+      } else {
+        var prev = map[k];
+        if (!prev.room && it.room) prev.room = it.room;
+        if (!prev.seat && it.seat) prev.seat = it.seat;
+        if (!prev.type && it.type) prev.type = it.type;
+        if (!prev.time && it.time) prev.time = it.time;
+      }
+    });
+    return target;
+  }
+
+  function extractBatchIds(doc) {
+    var ids = [];
+    if (!doc || !doc.querySelectorAll) return ids;
+    var opts = Array.from(doc.querySelectorAll('select[name*="examBatch"] option[value]'));
+    opts.forEach(function (opt) {
+      var v = clean(opt.value);
+      if (v && /^\d+$/.test(v) && ids.indexOf(v) < 0) ids.push(v);
+    });
+    return ids.slice(0, 12);
+  }
+
   try {
-    var exams = scanWindow(window);
+    var exams = [];
+    var skippedTotal = 0;
+    var seenBatches = {};
+    var curExams = scanWindow(window);
+    if (curExams.length) {
+      mergeExams(exams, curExams);
+      skippedTotal += curExams._skipped || 0;
+    }
+
+    var origin = location.origin;
+    var parser = new DOMParser();
+
+    async function fetchBatchList(batchIds) {
+      for (var bi = 0; bi < batchIds.length; bi++) {
+        var bid = batchIds[bi];
+        if (seenBatches[bid]) continue;
+        seenBatches[bid] = 1;
+        try {
+          var rb = await fetch(origin + '/eams/stdExamTable!examTable.action?examBatch.id=' + encodeURIComponent(bid), { credentials: 'include' });
+          if (!rb.ok) continue;
+          var dbDoc = parser.parseFromString(await rb.text(), 'text/html');
+          var pb = parseTableDoc(dbDoc);
+          if (pb.length) {
+            mergeExams(exams, pb);
+            skippedTotal += pb._skipped || 0;
+          }
+        } catch (e) { }
+      }
+    }
+
+    // 若当前页就是考试批次页，顺便拉齐全部批次（避免期中/结课/期末只导出一批）
+    var localBatches = extractBatchIds(document);
+    if (localBatches.length > 1) {
+      await fetchBatchList(localBatches);
+    }
+
     if (!exams.length) {
-      var origin = location.origin;
       var candidates = [
-        origin + '/eams/stdExamTable!examTable.action',
         origin + '/eams/stdExamTable.action',
+        origin + '/eams/stdExamTable!examTable.action',
         origin + '/eams/myExamTable.action'
       ];
       // 同时扫描页面菜单里的考试链接
@@ -115,7 +184,6 @@
           try { candidates.unshift(new URL(a.getAttribute('href'), location.href).href); } catch (e) { }
         }
       });
-      var parser = new DOMParser();
       for (var ci = 0; ci < candidates.length; ci++) {
         try {
           var resp = await fetch(candidates[ci], { credentials: 'include' });
@@ -123,17 +191,15 @@
           var html = await resp.text();
           var doc = parser.parseFromString(html, 'text/html');
           var parsed = parseTableDoc(doc);
-          if (parsed.length) { exams = parsed; break; }
-          // 若是考试批次选择页，自动尝试抓第一个批次
-          var batchOpt = doc.querySelector('select[name*="examBatch"] option[value]:not([value=""])');
-          if (batchOpt && batchOpt.value) {
-            var r2 = await fetch(origin + '/eams/stdExamTable!examTable.action?examBatch.id=' + encodeURIComponent(batchOpt.value), { credentials: 'include' });
-            if (r2.ok) {
-              var d2 = parser.parseFromString(await r2.text(), 'text/html');
-              var p2 = parseTableDoc(d2);
-              if (p2.length) { exams = p2; break; }
-            }
+          if (parsed.length) {
+            mergeExams(exams, parsed);
+            skippedTotal += parsed._skipped || 0;
           }
+          var batchIds = extractBatchIds(doc);
+          if (batchIds.length) {
+            await fetchBatchList(batchIds);
+          }
+          if (exams.length) break;
         } catch (e) { }
       }
     }
@@ -141,7 +207,7 @@
       send({ kind: 'exams', error: '当前页面未识别到考试安排表，请先在教务系统进入「我的考试」页面后再点导入考试' });
       return;
     }
-    send({ kind: 'exams', title: document.title || '教务考试安排', exams: exams, skipped: exams._skipped || 0 });
+    send({ kind: 'exams', title: document.title || '教务考试安排', exams: exams, skipped: skippedTotal });
   } catch (err) {
     send({ kind: 'exams', error: '考试提取失败：' + (err && err.message ? err.message : err) });
   }

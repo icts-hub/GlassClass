@@ -35,12 +35,50 @@ import java.io.InputStream;
  * 本 Activity 只把当前页表格读取成 JSON 返回，不写教务系统。
  */
 public class EamsActivity extends Activity {
+    public static final String DEFAULT_EAMS_URL = "http://bkjw.chd.edu.cn/eams/home.action";
     private WebView web;
     private TextView status;
     private Button importBtn;
     private Button findBtn;
+    private String eamsBaseUrl = "http://bkjw.chd.edu.cn/eams";
+    private String allowedRootDomain = "chd.edu.cn";
+    private String allowedHost = "bkjw.chd.edu.cn";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Runnable importTimeout;
+
+    private static String normalizeEamsHome(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        if (s.isEmpty() || (!s.startsWith("http://") && !s.startsWith("https://"))) {
+            return DEFAULT_EAMS_URL;
+        }
+        return s;
+    }
+
+    private static String extractEamsBase(String homeUrl) {
+        try {
+            Uri u = Uri.parse(homeUrl);
+            String scheme = u.getScheme() == null ? "http" : u.getScheme();
+            String authority = u.getAuthority() == null ? "bkjw.chd.edu.cn" : u.getAuthority();
+            String path = u.getPath() == null ? "" : u.getPath();
+            int idx = path.lastIndexOf('/');
+            String dir = idx > 0 ? path.substring(0, idx) : "/eams";
+            return scheme + "://" + authority + dir;
+        } catch (Exception e) {
+            return "http://bkjw.chd.edu.cn/eams";
+        }
+    }
+
+    private static String extractRootDomain(String host) {
+        if (host == null || host.isEmpty()) return "chd.edu.cn";
+        String[] parts = host.toLowerCase().split("\\.");
+        if (parts.length >= 3 && ("edu".equals(parts[parts.length - 2]) || "ac".equals(parts[parts.length - 2]) || "org".equals(parts[parts.length - 2]))) {
+            return parts[parts.length - 3] + "." + parts[parts.length - 2] + "." + parts[parts.length - 1];
+        }
+        if (parts.length >= 2) {
+            return parts[parts.length - 2] + "." + parts[parts.length - 1];
+        }
+        return host.toLowerCase();
+    }
 
     /** 只接收课表 JSON，不暴露任何读取 App 数据的方法。 */
     private class EamsBridge {
@@ -54,49 +92,90 @@ public class EamsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        final boolean dark = UiChrome.isDark(this);
+        UiChrome.setupSystemBars(this, dark);
+
+        String configuredUrl = normalizeEamsHome(getIntent() != null ? getIntent().getStringExtra("eamsUrl") : null);
+        eamsBaseUrl = extractEamsBase(configuredUrl);
+        try {
+            Uri u = Uri.parse(configuredUrl);
+            if (u != null && u.getHost() != null && !u.getHost().isEmpty()) {
+                allowedHost = u.getHost().toLowerCase();
+                allowedRootDomain = extractRootDomain(allowedHost);
+            }
+        } catch (Exception ignored) { }
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(UiChrome.canvasColor(dark));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(12), dp(8), dp(8), dp(8));
-        bar.setBackgroundColor(Color.WHITE);
+        bar.setPadding(dp(12), dp(10), dp(10), dp(10));
+        bar.setBackgroundColor(UiChrome.surfaceColor(dark));
+        UiChrome.applyTopInset(bar, 8);
+
+        Button close = new Button(this);
+        close.setText("← 返回");
+        UiChrome.styleTextBtn(close, true, dark);
+        bar.addView(close);
 
         TextView title = new TextView(this);
-        title.setText("教务课表");
-        title.setTextColor(0xFF101828);
-        title.setTextSize(18);
+        title.setText("教务导入");
+        title.setTextColor(UiChrome.inkColor(dark));
+        title.setTextSize(16);
         title.setTypeface(null, Typeface.BOLD);
+        title.setPadding(dp(6), 0, dp(6), 0);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        android.widget.HorizontalScrollView actionScroll = new android.widget.HorizontalScrollView(this);
+        actionScroll.setHorizontalScrollBarEnabled(false);
+        actionScroll.setBackgroundColor(UiChrome.surfaceColor(dark));
+        LinearLayout actionBar = new LinearLayout(this);
+        actionBar.setOrientation(LinearLayout.HORIZONTAL);
+        actionBar.setPadding(dp(12), dp(2), dp(12), dp(10));
+
+        LinearLayout.LayoutParams gapLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gapLp.leftMargin = dp(8);
 
         findBtn = new Button(this);
         findBtn.setText("找课表");
-        findBtn.setAllCaps(false);
-        bar.addView(findBtn);
+        UiChrome.stylePill(findBtn, false, dark);
+        actionBar.addView(findBtn);
 
         importBtn = new Button(this);
         importBtn.setText("导入课表");
-        importBtn.setAllCaps(false);
-        bar.addView(importBtn);
+        UiChrome.stylePill(importBtn, true, dark);
+        actionBar.addView(importBtn, new LinearLayout.LayoutParams(gapLp));
 
         Button examBtn = new Button(this);
         examBtn.setText("导入考试");
-        examBtn.setAllCaps(false);
-        bar.addView(examBtn);
+        UiChrome.stylePill(examBtn, false, dark);
+        actionBar.addView(examBtn, new LinearLayout.LayoutParams(gapLp));
 
-        Button close = new Button(this);
-        close.setText("关闭");
-        close.setAllCaps(false);
-        bar.addView(close);
+        Button gradeBtn = new Button(this);
+        gradeBtn.setText("导入成绩");
+        UiChrome.stylePill(gradeBtn, false, dark);
+        actionBar.addView(gradeBtn, new LinearLayout.LayoutParams(gapLp));
+
+        Button freeRoomBtn = new Button(this);
+        freeRoomBtn.setText("查空教室");
+        UiChrome.stylePill(freeRoomBtn, false, dark);
+        actionBar.addView(freeRoomBtn, new LinearLayout.LayoutParams(gapLp));
+
+        actionScroll.addView(actionBar);
+
+        android.view.View divider = new android.view.View(this);
+        divider.setBackgroundColor(UiChrome.hairlineColor(dark));
 
         status = new TextView(this);
-        status.setText("登录后可直接点「导入课表」或「导入考试」");
+        status.setText("登录后可点「导入课表」「导入考试」「导入成绩」或「查空教室」");
         status.setTextSize(12);
-        status.setTextColor(0xFF475467);
-        status.setPadding(dp(14), dp(6), dp(14), dp(6));
-        status.setBackgroundColor(0xFFF5F7F8);
+        status.setTextColor(UiChrome.mutedColor(dark));
+        status.setPadding(dp(14), dp(8), dp(14), dp(8));
+        status.setBackgroundColor(UiChrome.canvasColor(dark));
 
         web = new WebView(this);
         WebSettings s = web.getSettings();
@@ -120,8 +199,12 @@ public class EamsActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
-                String host = u == null ? "" : u.getHost();
-                if (host != null && (host.equals("chd.edu.cn") || host.endsWith(".chd.edu.cn"))) return false;
+                String host = u == null || u.getHost() == null ? "" : u.getHost().toLowerCase();
+                if (!host.isEmpty() && (host.equals(allowedHost)
+                        || host.equals(allowedRootDomain)
+                        || host.endsWith("." + allowedRootDomain))) {
+                    return false;
+                }
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
                 return true;
             }
@@ -149,6 +232,8 @@ public class EamsActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
 
         root.addView(bar);
+        root.addView(actionScroll);
+        root.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
         root.addView(status);
         root.addView(web, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
@@ -158,7 +243,24 @@ public class EamsActivity extends Activity {
         findBtn.setOnClickListener(v -> findTimetable());
         importBtn.setOnClickListener(v -> doImport());
         examBtn.setOnClickListener(v -> doImportExams());
-        web.loadUrl("http://bkjw.chd.edu.cn/eams/home.action");
+        gradeBtn.setOnClickListener(v -> doImportGrades());
+        freeRoomBtn.setOnClickListener(v -> doImportFreeRooms());
+        String mode = getIntent() != null ? getIntent().getStringExtra("mode") : null;
+        if ("freerooms".equals(mode)) {
+            title.setText("教务空教室");
+            status.setText("登录后进入空教室查询页点「查空教室」即可导入");
+            web.loadUrl(eamsBaseUrl + "/classroom/apply/free.action");
+        } else {
+            web.loadUrl(configuredUrl);
+        }
+    }
+
+    private void doImportFreeRooms() {
+        status.setText("正在提取空教室列表...");
+        if (importTimeout != null) handler.removeCallbacks(importTimeout);
+        importTimeout = () -> status.setText("提取超时，请先打开「空教室查询」点查询后再点查空教室");
+        handler.postDelayed(importTimeout, 15000);
+        web.evaluateJavascript(readAsset("eams-free-room-extract.js"), null);
     }
 
     private void doImportExams() {
@@ -167,6 +269,14 @@ public class EamsActivity extends Activity {
         importTimeout = () -> status.setText("提取超时，请先手动打开「我的考试」页面再点导入考试");
         handler.postDelayed(importTimeout, 15000);
         web.evaluateJavascript(readAsset("eams-exam-extract.js"), null);
+    }
+
+    private void doImportGrades() {
+        status.setText("正在提取成绩单...");
+        if (importTimeout != null) handler.removeCallbacks(importTimeout);
+        importTimeout = () -> status.setText("提取超时，请先手动打开「我的成绩」页面再点导入成绩");
+        handler.postDelayed(importTimeout, 15000);
+        web.evaluateJavascript(readAsset("eams-grade-extract.js"), null);
     }
 
     private int dp(int v) {
@@ -198,7 +308,7 @@ public class EamsActivity extends Activity {
                 }
             } catch (Exception ignored) { }
             status.setText("菜单里没有课表入口，尝试直接打开...");
-            web.loadUrl("http://bkjw.chd.edu.cn/eams/courseTableForStd.action");
+            web.loadUrl(eamsBaseUrl + "/courseTableForStd.action");
         });
     }
 
@@ -219,9 +329,17 @@ public class EamsActivity extends Activity {
         if (importTimeout != null) handler.removeCallbacks(importTimeout);
         importBtn.setEnabled(true);
         if (raw == null || raw.isEmpty() || "{}".equals(raw)) {
-            status.setText("没有读到课表数据，请重新登录后再试");
+            status.setText("没有读到数据，请先登录教务系统后再重试");
             return;
         }
+        try {
+            JSONObject obj = new JSONObject(raw);
+            String err = obj.optString("error", "");
+            if (!err.isEmpty()) {
+                status.setText(err);
+                return;
+            }
+        } catch (Exception ignored) { }
         CookieManager.getInstance().flush();
         Intent data = new Intent();
         data.putExtra("extract", raw);

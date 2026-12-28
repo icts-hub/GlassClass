@@ -1,2 +1,11 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<resources><string name="app_name">GlassClass</string></resources>
+<resources>
+    <string name="app_name">GlassClass</string>
+    <string name="sc_qr_short">扫一扫签到</string>
+    <string name="sc_qr_long">原生相机实时扫码签到</string>
+    <string name="sc_tt_short">今日课表</string>
+    <string name="sc_tt_long">查看本周课程与考试</string>
+    <string name="sc_note_short">快速记随记</string>
+    <string name="sc_note_long">新建课堂随记</string>
+    <string name="ota_public_key_spki" translatable="false"></string>
+</resources>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="sc_qr_scan"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_qr"
+        android:shortcutShortLabel="@string/sc_qr_short"
+        android:shortcutLongLabel="@string/sc_qr_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.glassclass.app"
+            android:targetClass="com.glassclass.app.MainActivity">
+            <extra android:name="open_tab" android:value="qr_scan" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="sc_timetable"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_timetable"
+        android:shortcutShortLabel="@string/sc_tt_short"
+        android:shortcutLongLabel="@string/sc_tt_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.glassclass.app"
+            android:targetClass="com.glassclass.app.MainActivity">
+            <extra android:name="open_tab" android:value="timetable" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="sc_quick_note"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_note"
+        android:shortcutShortLabel="@string/sc_note_short"
+        android:shortcutLongLabel="@string/sc_note_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.glassclass.app"
+            android:targetClass="com.glassclass.app.MainActivity">
+            <extra android:name="open_tab" android:value="quick_note" />
+        </intent>
+    </shortcut>
+</shortcuts>
