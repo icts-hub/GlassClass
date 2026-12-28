@@ -1764,6 +1764,11 @@ public class MainActivity extends Activity {
                 } else {
                     web.evaluateJavascript("window.__GC_READER_SYNC__ && window.__GC_READER_SYNC__()", null);
                 }
+                String liveNotes = LivePlayerActivity.consumePendingLiveNotes(getApplicationContext());
+                if (liveNotes != null && !liveNotes.isEmpty()) {
+                    web.evaluateJavascript(
+                            "window.__GC_LIVE_NOTES__ && window.__GC_LIVE_NOTES__(" + JSONObject.quote(liveNotes) + ")", null);
+                }
             } catch (Throwable ignored) { }
         }
     }

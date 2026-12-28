@@ -3649,11 +3649,63 @@
     var list = extractLiveStreams(obj);
     return list.length ? list[0].url : '';
   }
+  function parseStampToSec(text) {
+    var m = String(text || '').match(/\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]/);
+    if (!m) return { timeSec: -1, stamp: '' };
+    if (m[3] !== undefined) {
+      var h = Number(m[1]) || 0, mi = Number(m[2]) || 0, s = Number(m[3]) || 0;
+      return { timeSec: h * 3600 + mi * 60 + s, stamp: m[1] + ':' + m[2] + ':' + m[3] };
+    }
+    var mm = Number(m[1]) || 0, ss = Number(m[2]) || 0;
+    return { timeSec: mm * 60 + ss, stamp: (mm < 10 ? '0' : '') + mm + ':' + (ss < 10 ? '0' : '') + ss };
+  }
+  function buildLiveLaunchExtra(courseId, courseName, streams, metaObj) {
+    var cid = String(courseId || '');
+    var cname = String(courseName || '').trim();
+    if (!cname && cid) {
+      var foundCourse = (db.courses || []).find(function (c) { return String(c.id) === cid; });
+      if (foundCourse && foundCourse.name) cname = String(foundCourse.name);
+      else if (COURSE && COURSE.detail && String(COURSE.id) === cid && COURSE.detail.name) cname = String(COURSE.detail.name);
+    }
+    var cKey = normCourseKey(cname);
+    var cwAll = readOfflineCoursewareList();
+    var courseware = cwAll.filter(function (f) {
+      if (!f || !f.localPath) return false;
+      if (cid && String(f.courseId || '') === cid) return true;
+      if (cKey && normCourseKey(f.courseName || f.name || '') === cKey) return true;
+      return false;
+    }).slice(0, 30).map(function (f) {
+      return { key: f.key || f.name || '', name: f.name || '课件', localPath: f.localPath || '' };
+    });
+    var notes = (db.notes || []).filter(function (n) {
+      if (!n) return false;
+      if (cid && String(n.courseId || '') === cid) return true;
+      if (cKey && normCourseKey(n.title || '').indexOf(cKey) >= 0) return true;
+      return false;
+    }).slice(0, 30).map(function (n) {
+      var parsed = parseStampToSec((n.body || '') + ' ' + (n.title || ''));
+      var cleanBody = String(n.body || n.title || '').replace(/^#课堂回放\s*(?:\[\d{1,2}:\d{2}(?::\d{2})?\])?\s*/i, '').trim();
+      return {
+        timeSec: parsed.timeSec,
+        stamp: parsed.stamp,
+        text: cleanBody || String(n.title || '')
+      };
+    });
+    return {
+      courseId: cid,
+      courseName: cname,
+      streams: Array.isArray(streams) ? streams : [],
+      meta: metaObj || {},
+      courseware: courseware,
+      notes: notes
+    };
+  }
   async function launchLiveActivity(opts) {
     var base = normalizeEntry((db.settings && db.settings.ssoUrl) || '').base;
     var courseId = opts.courseId || COURSE.id || '';
     var actId = opts.activityId || '';
     var title = opts.title || '课堂直播';
+    var courseName = opts.courseName || (COURSE && COURSE.detail && String(COURSE.id) === String(courseId) ? (COURSE.detail.name || '') : '');
     var officialWebUrl = base
       ? (actId
           ? (base + '/course/' + encodeURIComponent(courseId) + '/learning-activity/full-screen#/' + encodeURIComponent(actId))
@@ -3716,8 +3768,9 @@
     var primary = (streams[0] && streams[0].url) || officialWebUrl;
     var fallback = officialWebUrl || primary;
     if (!primary) { toast('未找到可用直播地址'); return; }
+    var extraPayload = buildLiveLaunchExtra(courseId, courseName || title, streams, metaObj);
     if (window.GlassClassHost && window.GlassClassHost.openLiveEx) {
-      window.GlassClassHost.openLiveEx(primary, fallback, title, JSON.stringify({ streams: streams, meta: metaObj }));
+      window.GlassClassHost.openLiveEx(primary, fallback, title, JSON.stringify(extraPayload));
     } else if (window.GlassClassHost && window.GlassClassHost.openLive) {
       window.GlassClassHost.openLive(primary, title);
     } else {
@@ -9349,6 +9402,45 @@
   window.__GC_READER_SYNC__ = function () {
     if (page === 'course' || page === 'resources' || page === 'sprint') requestBackgroundRender();
   };
+  window.__GC_LIVE_NOTES__ = function (rawJson) {
+    try {
+      var parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+      var list = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+      var added = 0;
+      list.forEach(function (it) {
+        if (!it) return;
+        var text = String(it.text || '').trim();
+        if (!text) return;
+        var stamp = String(it.stamp || '').trim();
+        if (!stamp && Number.isFinite(Number(it.timeSec)) && Number(it.timeSec) >= 0) {
+          var sTotal = Math.max(0, Math.floor(Number(it.timeSec)));
+          var mm = Math.floor(sTotal / 60), ss = sTotal % 60;
+          stamp = (mm < 10 ? '0' : '') + mm + ':' + (ss < 10 ? '0' : '') + ss;
+        }
+        var cid = String(it.courseId || '');
+        if (!cid && it.courseName) {
+          var mc = matchCourseByName(it.courseName);
+          if (mc && mc.id) cid = String(mc.id);
+        }
+        var head = String(it.lectureTitle || it.courseName || '课堂回放').trim();
+        var title = head + (stamp ? (' · [' + stamp + ']') : ' · 课堂笔记');
+        var body = '#课堂回放' + (stamp ? (' [' + stamp + ']') : '') + '\n' + text;
+        var dup = (db.notes || []).some(function (n) { return n && n.title === title && n.body === body; });
+        if (!dup) {
+          S.add(db, 'notes', { title: title, body: body, courseId: cid });
+          added++;
+        }
+      });
+      if (added > 0) {
+        persist();
+        render();
+        toast('已同步 ' + added + ' 条课堂时间戳随记');
+      }
+      return added;
+    } catch (e) {
+      return 0;
+    }
+  };
   window.__GC_OPEN_TAB__ = function (tab, courseName) {
     var t = String(tab || '');
     var cn = String(courseName || '').trim();
@@ -9554,6 +9646,7 @@
     normalizeMirrorUrl: normalizeMirrorUrl, parseGitHubReleaseToManifest: parseGitHubReleaseToManifest,
     evaluateOtaManifest: evaluateOtaManifest, getOtaFeedUrl: getOtaFeedUrl, getOtaMirrorUrl: getOtaMirrorUrl,
     extractLiveStreams: extractLiveStreams, extractLiveStreamUrl: extractLiveStreamUrl,
+    buildLiveLaunchExtra: buildLiveLaunchExtra, launchLiveActivity: launchLiveActivity, parseStampToSec: parseStampToSec,
     haptic: haptic, readCourseTabCache: readCourseTabCache, writeCourseTabCache: writeCourseTabCache,
     readCoursePrefs: readCoursePrefs, toggleCoursePin: toggleCoursePin, toggleCourseHide: toggleCourseHide,
     partitionCoursesByPrefs: partitionCoursesByPrefs, computeAndStoreSyncDiff: computeAndStoreSyncDiff,

@@ -8,12 +8,15 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.PlaybackParams;
 import android.net.Uri;
@@ -23,7 +26,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.util.Rational;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -37,12 +42,14 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.MediaController;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.widget.VideoView;
 
 import org.json.JSONArray;
@@ -53,23 +60,26 @@ import java.util.Calendar;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 原生级畅课课堂直播与教室直录播播放器：
- * 1. 自动捕获真实直播/录播流（.m3u8 / .mp4）后自动切换至 100% 满宽 16:9 原生硬件解码播放器，
- *    支持快退/快进 15 秒、倍速播放（0.75x–2.0x）、多机位切换（教师 / PPT）与横屏沉浸全屏。
- * 2. 网页模式（未开播或手动切网页互动室）：采用 1:1 真实设备分辨率（setLoadWithOverviewMode(false)），
- *    沿播放器 DOM 祖先链强制展开至 100vw 满宽，彻底消除窄条截断与左侧电脑版空白侧栏。
+ * GlassClass Cinema v2 原生课堂直播与回放剧场（A + B + C 一体化方案）：
+ * A. 0 毫秒进入 100% 统一深色原生影院壳，桌面畅课 WebView 隐藏在后台静默抓流，彻底告别白底网页闪烁与 130px 截断；
+ *    自研苹果风半透手势播控层（双击 ±15s、左右滑动拖进度、左亮度/右音量手势、倍速、画中画 PiP、PPT/教师双机位同屏小窗互换）。
+ * B. 无直连流需切入网页互动时，支持视频节点 Portal 满宽抽离 + 整页等比缩放切换，不再出现残废桌面栅格。
+ * C. 竖屏下半屏内置 3 标签原生课堂工作台（课堂详情 · 带 [mm:ss] 跳转的时间戳随记 · 本课离线课件直开）。
  */
 public class LivePlayerActivity extends Activity {
     private static final String DESKTOP_CHROME_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
     private static final String ACTION_PIP_CONTROL = "com.glassclass.app.ACTION_LIVE_PIP_CONTROL";
     private static final String EXTRA_PIP_CMD = "cmd";
+    private static final String PREF_LIVE_NOTES = "glassclass_live_notes";
+    private static final String KEY_PENDING_NOTES = "pending_notes_json";
 
     private BroadcastReceiver pipControlReceiver;
     private boolean inPipMode = false;
@@ -79,22 +89,64 @@ public class LivePlayerActivity extends Activity {
     private FrameLayout stageArea;
     private LinearLayout nativeShell;
     private FrameLayout nativeVideoBox;
-    private android.widget.HorizontalScrollView nativeCtrlScroll;
-    private ScrollView nativeInfoScroll;
-    private Button nativeExitFullBtn;
-    private VideoView videoView;
-    private MediaController mediaController;
-    private MediaPlayer activeMediaPlayer;
+
+    // 原生海报占位层（抓流中 / 未开播排期倒计时，替代丑陋白底网页）
+    private LinearLayout stagePoster;
+    private ProgressBar posterSpinner;
+    private TextView posterBadge;
+    private TextView posterTitle;
+    private TextView posterSub;
+    private LinearLayout posterActions;
+
+    // 自研苹果风播控浮层与手势 HUD
+    private FrameLayout cinemaOverlay;
+    private TextView gestureHud;
+    private Button ovPlayBtn;
+    private TextView ovTimeCur;
+    private TextView ovTimeDur;
+    private SeekBar ovSeekBar;
+    private Button ovSpeedBtn;
+    private Button ovFullBtn;
+    private boolean overlayVisible = true;
+    private boolean userSeeking = false;
+    private Runnable hideOverlayRunnable;
+    private Runnable progressTickRunnable;
+
+    // 双机位画中画小窗（PPT + 教师同屏，轻点互换大小屏）
+    private FrameLayout dualCamBox;
+    private VideoView dualCamVideo;
+    private TextView dualCamLabel;
+    private boolean dualCamEnabled = false;
+    private int secondaryStreamIdx = 1;
+
+    // 下半屏 3 标签原生课堂工作台
+    private LinearLayout workbenchSegBar;
+    private Button tabInfoBtn;
+    private Button tabNotesBtn;
+    private Button tabCwBtn;
+    private FrameLayout workbenchBody;
+    private ScrollView tabInfoScroll;
+    private LinearLayout tabNotesPanel;
+    private ScrollView tabCwScroll;
     private LinearLayout streamSwitchRow;
     private TextView metaTextView;
-    private Button speedBtn;
     private Button playPauseBtn;
+    private Button speedBtn;
+    private Button dualCamBtn;
+    private LinearLayout nativeCtrlRow;
+    private EditText noteInput;
+    private LinearLayout notesListBox;
+    private LinearLayout cwListBox;
+    private int activeWorkbenchTab = 0;
+
+    private VideoView videoView;
+    private MediaPlayer activeMediaPlayer;
     private Button switchModeBarBtn;
     private LinearLayout webStatusBar;
     private TextView webStatusText;
     private Button webRetryBtn;
+    private Button webScaleBtn;
     private WebView web;
-    private ProgressBar loadingBar;
     private FrameLayout fullscreenContainer;
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
@@ -105,23 +157,42 @@ public class LivePlayerActivity extends Activity {
     private String baseUrl = "";
     private String cookieHeader = "";
     private String sessionId = "";
+    private String courseId = "";
+    private String courseName = "";
     private String metaHost = "";
     private String metaTime = "";
     private String metaRoom = "";
     private String metaType = "";
     private String metaStartIso = "";
     private boolean webHasActiveVideo = false;
+    private boolean webOverviewMode = false;
     private Runnable noStreamHintRunnable;
 
     private final List<String[]> detectedStreams = new ArrayList<>(); // [url, label]
     private final Set<String> detectedUrlSet = new LinkedHashSet<>();
+    private final List<JSONObject> coursewareItems = new ArrayList<>();
+    private final List<JSONObject> liveNotesList = new ArrayList<>();
     private int currentStreamIdx = 0;
     private final float[] SPEEDS = {1.0f, 1.25f, 1.5f, 2.0f, 0.75f};
     private int speedIdx = 0;
+    private boolean showingWebFallback = false;
     private boolean showingNativeVideo = false;
     private boolean userForcedWeb = false;
     private boolean autoSwitchPending = false;
     private boolean isNativeFullscreen = false;
+
+    public static String consumePendingLiveNotes(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_LIVE_NOTES, Context.MODE_PRIVATE);
+            String val = sp.getString(KEY_PENDING_NOTES, "");
+            if (val != null && !val.isEmpty()) {
+                sp.edit().remove(KEY_PENDING_NOTES).apply();
+                return val;
+            }
+        } catch (Throwable ignored) { }
+        return "";
+    }
 
     private class StreamBridge {
         @JavascriptInterface
@@ -137,6 +208,7 @@ public class LivePlayerActivity extends Activity {
                 if (room != null && !room.trim().isEmpty()) metaRoom = room.trim();
                 if (type != null && !type.trim().isEmpty()) metaType = type.trim();
                 refreshMetaText();
+                updatePosterState();
                 updateWebStatusText();
             });
         }
@@ -146,6 +218,7 @@ public class LivePlayerActivity extends Activity {
             runOnUiThread(() -> {
                 webHasActiveVideo = hasVideo || playing;
                 if (webHasActiveVideo && !showingNativeVideo) {
+                    updatePosterState();
                     updateWebStatusText();
                 }
             });
@@ -167,21 +240,21 @@ public class LivePlayerActivity extends Activity {
         parseExtraJson(safeStr(getIntent().getStringExtra("extraJson")));
 
         FrameLayout outer = new FrameLayout(this);
-        outer.setBackgroundColor(0xFF000000);
+        outer.setBackgroundColor(0xFF0A0B0E);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFF000000);
+        root.setBackgroundColor(0xFF0A0B0E);
 
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(8), dp(10), dp(8), dp(10));
-        topBar.setBackgroundColor(0xFF1C1C1E);
+        topBar.setBackgroundColor(0xFF14161D);
         UiChrome.applyTopInset(topBar, 6);
 
         Button backBtn = makeBarBtn("← 返回");
-        backBtn.setTextColor(0xFF2997FF);
+        backBtn.setTextColor(0xFF409CFF);
         backBtn.setOnClickListener(v -> finish());
         topBar.addView(backBtn);
 
@@ -195,17 +268,16 @@ public class LivePlayerActivity extends Activity {
         title.setPadding(dp(4), 0, dp(6), 0);
         topBar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
-        switchModeBarBtn = makeBarBtn("网页版");
-        switchModeBarBtn.setTextColor(0xFF6EE7B7);
-        switchModeBarBtn.setVisibility(View.GONE);
+        switchModeBarBtn = makeBarBtn("网页互动");
+        switchModeBarBtn.setTextColor(0xFF93C5FD);
         switchModeBarBtn.setOnClickListener(v -> {
-            if (showingNativeVideo) {
-                userForcedWeb = true;
-                String target = !fallbackWebUrl.isEmpty() ? fallbackWebUrl : primaryUrl;
-                openInWebView(target);
-            } else if (!detectedStreams.isEmpty()) {
+            if (showingWebFallback) {
                 userForcedWeb = false;
-                openNativeVideo(currentStreamIdx);
+                showNativeStage();
+                if (!detectedStreams.isEmpty()) openNativeVideo(currentStreamIdx);
+            } else {
+                userForcedWeb = true;
+                openWebFallback(!fallbackWebUrl.isEmpty() ? fallbackWebUrl : primaryUrl);
             }
         });
         topBar.addView(switchModeBarBtn);
@@ -215,16 +287,6 @@ public class LivePlayerActivity extends Activity {
         if (Build.VERSION.SDK_INT < 26) pipBtn.setVisibility(View.GONE);
         pipBtn.setOnClickListener(v -> enterPipMode());
         topBar.addView(pipBtn);
-
-        Button reloadBtn = makeBarBtn("刷新");
-        reloadBtn.setOnClickListener(v -> {
-            if (showingNativeVideo && !detectedStreams.isEmpty()) {
-                openNativeVideo(currentStreamIdx);
-            } else if (web != null) {
-                web.reload();
-            }
-        });
-        topBar.addView(reloadBtn);
 
         Button extBtn = makeBarBtn("外链");
         extBtn.setOnClickListener(v -> {
@@ -238,9 +300,6 @@ public class LivePlayerActivity extends Activity {
         stageArea = new FrameLayout(this);
         stageArea.setBackgroundColor(0xFF0A0B0E);
 
-        loadingBar = new ProgressBar(this);
-        stageArea.addView(loadingBar, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
-
         fullscreenContainer = new FrameLayout(this);
         fullscreenContainer.setBackgroundColor(Color.BLACK);
         fullscreenContainer.setVisibility(View.GONE);
@@ -248,26 +307,29 @@ public class LivePlayerActivity extends Activity {
         root.addView(topBar);
         root.addView(stageArea, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
+        // 网页模式底部控制条（仅用户切入网页互动时展示）
         webStatusBar = new LinearLayout(this);
         webStatusBar.setOrientation(LinearLayout.HORIZONTAL);
         webStatusBar.setGravity(Gravity.CENTER_VERTICAL);
-        webStatusBar.setBackgroundColor(0xFF1C1C1E);
-        webStatusBar.setPadding(dp(14), dp(8), dp(12), dp(8));
+        webStatusBar.setBackgroundColor(0xFF14161D);
+        webStatusBar.setPadding(dp(12), dp(8), dp(12), dp(8));
         UiChrome.applyBottomInset(webStatusBar, 8);
         webStatusBar.setVisibility(View.GONE);
 
         webStatusText = new TextView(this);
         webStatusText.setTextColor(0xFFD1D5DB);
-        webStatusText.setTextSize(12.5f);
+        webStatusText.setTextSize(12f);
         webStatusText.setMaxLines(2);
-        webStatusText.setLineSpacing(dp(2), 1f);
         webStatusBar.addView(webStatusText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
-        webRetryBtn = makePillBtn("重排版");
-        webRetryBtn.setTextSize(12f);
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.leftMargin = dp(8);
+        webScaleBtn = makePillBtn("等比缩放");
+        webScaleBtn.setTextSize(11.5f);
+        addWithGap(webStatusBar, webScaleBtn);
+        webScaleBtn.setOnClickListener(v -> toggleWebOverviewScale());
+
+        webRetryBtn = makePillBtn("回原生");
+        webRetryBtn.setTextSize(11.5f);
+        addWithGap(webStatusBar, webRetryBtn);
         webRetryBtn.setOnClickListener(v -> {
             if (!detectedStreams.isEmpty()) {
                 userForcedWeb = false;
@@ -275,11 +337,9 @@ public class LivePlayerActivity extends Activity {
             } else if (web != null) {
                 injectStreamSniffer(web);
                 injectCinemaReflow(web);
-                if (webStatusText != null) webStatusText.setText("已重新适配满宽并扫描视频流…");
-                scheduleNoStreamHint();
+                if (webStatusText != null) webStatusText.setText("已执行视频节点抽离与满宽重排…");
             }
         });
-        webStatusBar.addView(webRetryBtn, rlp);
         root.addView(webStatusBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -291,43 +351,68 @@ public class LivePlayerActivity extends Activity {
         syncCookiesToHost(primaryUrl);
         syncCookiesToHost(fallbackWebUrl);
 
+        // 方案 A 核心：0 毫秒直接挂载 100% 原生影院剧场，绝不先闪白底桌面网页
+        ensureNativeShell();
+        showNativeStage();
+
         if (isDirectNativeStream(primaryUrl)) {
-            addStreamItem(primaryUrl, "主画面");
+            addStreamItem(primaryUrl, "教师 / 主画面");
+        }
+
+        if (!detectedStreams.isEmpty()) {
             openNativeVideo(0);
         } else {
-            openInWebView(!primaryUrl.isEmpty() ? primaryUrl : fallbackWebUrl);
+            // 启动后台隐身 WebView 静默嗅探流地址 + 元信息，用户看到的是精致原生剧场加载/排期海报
+            String sniffUrl = !primaryUrl.isEmpty() ? primaryUrl : fallbackWebUrl;
+            if (!sniffUrl.isEmpty()) {
+                startHeadlessSniff(sniffUrl);
+            }
         }
     }
 
     private void parseExtraJson(String raw) {
         if (raw == null || raw.isEmpty()) return;
         try {
-            JSONObject o = new JSONObject(raw);
-            JSONObject meta = o.optJSONObject("meta");
-            if (meta != null) {
-                metaHost = meta.optString("host", "");
-                metaTime = meta.optString("time", "");
-                metaRoom = meta.optString("room", "");
-                metaStartIso = meta.optString("startIso", "");
+            JSONObject obj = new JSONObject(raw);
+            courseId = safeStr(obj.optString("courseId", ""));
+            courseName = safeStr(obj.optString("courseName", ""));
+            JSONArray streams = obj.optJSONArray("streams");
+            if (streams != null) {
+                for (int i = 0; i < streams.length(); i++) {
+                    JSONObject item = streams.optJSONObject(i);
+                    if (item == null) continue;
+                    addStreamItem(item.optString("url", ""), item.optString("label", ""));
+                }
             }
-            JSONArray arr = o.optJSONArray("streams");
-            if (arr != null) {
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject s = arr.optJSONObject(i);
-                    if (s == null) continue;
-                    String u = s.optString("url", "");
-                    String lb = s.optString("label", "");
-                    if (isDirectNativeStream(u)) addStreamItem(u, lb.isEmpty() ? ("机位 " + (i + 1)) : lb);
+            JSONObject meta = obj.optJSONObject("meta");
+            if (meta != null) {
+                if (metaHost.isEmpty()) metaHost = safeStr(meta.optString("host", ""));
+                if (metaTime.isEmpty()) metaTime = safeStr(meta.optString("time", ""));
+                if (metaRoom.isEmpty()) metaRoom = safeStr(meta.optString("room", ""));
+                if (metaType.isEmpty()) metaType = safeStr(meta.optString("type", ""));
+                if (metaStartIso.isEmpty()) metaStartIso = safeStr(meta.optString("startIso", ""));
+            }
+            JSONArray cw = obj.optJSONArray("courseware");
+            if (cw != null) {
+                for (int i = 0; i < cw.length(); i++) {
+                    JSONObject f = cw.optJSONObject(i);
+                    if (f != null) coursewareItems.add(f);
+                }
+            }
+            JSONArray notes = obj.optJSONArray("notes");
+            if (notes != null) {
+                for (int i = 0; i < notes.length(); i++) {
+                    JSONObject n = notes.optJSONObject(i);
+                    if (n != null) liveNotesList.add(n);
                 }
             }
         } catch (Throwable ignored) { }
     }
 
-    private boolean isDirectNativeStream(String u) {
-        if (u == null || u.isEmpty()) return false;
-        String low = u.toLowerCase();
-        boolean isHttp = low.startsWith("http://") || low.startsWith("https://");
-        if (!isHttp) return false;
+    private boolean isDirectNativeStream(String url) {
+        if (url == null) return false;
+        String low = url.trim().toLowerCase();
+        if (!(low.startsWith("http://") || low.startsWith("https://"))) return false;
         boolean hasMedia = low.contains(".m3u8") || low.contains(".mp4")
                 || low.contains("format=m3u8") || low.contains("format=hls");
         if (!hasMedia) return false;
@@ -354,7 +439,7 @@ public class LivePlayerActivity extends Activity {
                     int mo = Integer.parseInt(m.group(2));
                     int d = Integer.parseInt(m.group(3));
                     if (y * 10000 + mo * 100 + d > todayCode) {
-                        return String.format("%04d-%02d-%02d", y, mo, d);
+                        return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d);
                     }
                 } catch (Throwable ignored) { }
             }
@@ -362,15 +447,38 @@ public class LivePlayerActivity extends Activity {
         return "";
     }
 
+    private void updatePosterState() {
+        if (stagePoster == null || showingNativeVideo) return;
+        stagePoster.setVisibility(View.VISIBLE);
+        String futureDate = detectFutureScheduleDate();
+        if (!futureDate.isEmpty() && !webHasActiveVideo) {
+            posterSpinner.setVisibility(View.GONE);
+            posterBadge.setText("未开播 · 排期 " + futureDate);
+            posterTitle.setText(titleText.isEmpty() ? "课堂直播排期中" : titleText);
+            posterSub.setText("该场次尚未开始，到点后将自动捕获高清流；下方可提前翻看本课课件或记预习随记。");
+            posterActions.setVisibility(View.VISIBLE);
+        } else if (webHasActiveVideo) {
+            posterSpinner.setVisibility(View.GONE);
+            posterBadge.setText("检测到网页内嵌视频");
+            posterTitle.setText("当前场次需通过网页播放器播放");
+            posterSub.setText("可点下方直接以无干扰 16:9 抽离模式播放，避免桌面端窄条排版。");
+            posterActions.setVisibility(View.VISIBLE);
+        } else {
+            posterBadge.setText("正在后台静默获取高清视频流…");
+            posterTitle.setText(titleText.isEmpty() ? "课堂影院准备中" : titleText);
+            posterSub.setText("已屏蔽电脑版网页杂乱布局，拿到高清流后自动起播");
+        }
+    }
+
     private void updateWebStatusText() {
         if (webStatusBar == null || webStatusText == null) return;
-        if (showingNativeVideo) {
+        if (!showingWebFallback) {
             webStatusBar.setVisibility(View.GONE);
             return;
         }
         webStatusBar.setVisibility(View.VISIBLE);
         if (!detectedStreams.isEmpty()) {
-            webStatusText.setText("已捕获 " + detectedStreams.size() + " 路高清视频流 · 点右侧切换原生全屏播放");
+            webStatusText.setText("已捕获 " + detectedStreams.size() + " 路高清流 · 点右侧切回原生影院");
             if (webRetryBtn != null) {
                 webRetryBtn.setText("原生播放");
                 UiChrome.stylePill(webRetryBtn, true, true);
@@ -378,16 +486,14 @@ public class LivePlayerActivity extends Activity {
             return;
         }
         if (webRetryBtn != null) {
-            webRetryBtn.setText("重排版");
+            webRetryBtn.setText("重抽离");
             UiChrome.stylePill(webRetryBtn, false, true);
         }
         String futureDate = detectFutureScheduleDate();
         if (!futureDate.isEmpty() && !webHasActiveVideo) {
-            webStatusText.setText("场次排期为 " + futureDate + "（尚未开播）· 开播后将自动捕获高清视频流");
-        } else if (webHasActiveVideo) {
-            webStatusText.setText("网页视频已就绪 · 可点击画面播放或点右上角「外链」");
+            webStatusText.setText("场次排期为 " + futureDate + "（尚未开播）");
         } else {
-            webStatusText.setText("正在适配手机满宽画幅并检测高清视频流…");
+            webStatusText.setText(webOverviewMode ? "当前：整页等比缩放视图（适合互动答题）" : "当前：16:9 播放器抽离模式");
         }
     }
 
@@ -395,22 +501,29 @@ public class LivePlayerActivity extends Activity {
         if (noStreamHintRunnable != null) mainHandler.removeCallbacks(noStreamHintRunnable);
         noStreamHintRunnable = () -> {
             if (isFinishing() || showingNativeVideo || !detectedStreams.isEmpty()) return;
-            if (webStatusText == null) return;
+            if (posterSpinner != null) posterSpinner.setVisibility(View.GONE);
+            if (posterActions != null) posterActions.setVisibility(View.VISIBLE);
             String futureDate = detectFutureScheduleDate();
             if (!futureDate.isEmpty() && !webHasActiveVideo) {
-                webStatusText.setText("场次排期为 " + futureDate + "（尚未开播），当前暂无视频流");
-            } else if (!webHasActiveVideo) {
-                webStatusText.setText("暂未检测到直连视频流（若尚未开播请到点重试，或点右上角「外链」）");
+                if (posterBadge != null) posterBadge.setText("未开播 · 排期 " + futureDate);
+                if (posterSub != null) posterSub.setText("该场次尚未开始，暂无可用视频流；可点击「网页互动」核对原始页面。");
+            } else if (webHasActiveVideo) {
+                if (posterBadge != null) posterBadge.setText("网页加密流 · 建议切网页播放");
+                if (posterSub != null) posterSub.setText("本场次使用网页内嵌加密播放器，点「切入网页播放」将以满宽抽离视口打开。");
+            } else {
+                if (posterBadge != null) posterBadge.setText("暂未检测到直连视频流");
+                if (posterSub != null) posterSub.setText("可能尚未开播或需页面内点播，可点下方重试抓流或切入网页互动室。");
             }
+            updateWebStatusText();
         };
-        mainHandler.postDelayed(noStreamHintRunnable, 5200);
+        mainHandler.postDelayed(noStreamHintRunnable, 5500);
     }
 
     private synchronized void addStreamItem(String url, String label) {
         if (!isDirectNativeStream(url) || detectedUrlSet.contains(url)) return;
         detectedUrlSet.add(url);
         String name = (label == null || label.trim().isEmpty())
-                ? (detectedStreams.isEmpty() ? "教师 / 主画面" : ("机位 " + (detectedStreams.size() + 1)))
+                ? (detectedStreams.isEmpty() ? "教师 / 主画面" : ("PPT / 机位 " + (detectedStreams.size() + 1)))
                 : label.trim();
         detectedStreams.add(new String[]{url, name});
     }
@@ -425,7 +538,6 @@ public class LivePlayerActivity extends Activity {
             }
             updateModeBarBtn();
             updateWebStatusText();
-            // 自动切入 16:9 满宽原生硬件播放器（稍等 450ms 以便同时收集第二机位流和页面元信息）
             if (!userForcedWeb && !autoSwitchPending) {
                 autoSwitchPending = true;
                 mainHandler.postDelayed(() -> {
@@ -433,30 +545,33 @@ public class LivePlayerActivity extends Activity {
                     if (!isFinishing() && !userForcedWeb && !showingNativeVideo && !detectedStreams.isEmpty()) {
                         openNativeVideo(0);
                     }
-                }, 450);
+                }, 400);
             }
         });
     }
 
     private void updateModeBarBtn() {
         if (switchModeBarBtn == null) return;
-        if (showingNativeVideo) {
-            if (!fallbackWebUrl.isEmpty() || !primaryUrl.isEmpty()) {
-                switchModeBarBtn.setText("网页版");
-                switchModeBarBtn.setTextColor(0xFF93C5FD);
-                switchModeBarBtn.setVisibility(View.VISIBLE);
-            } else {
-                switchModeBarBtn.setVisibility(View.GONE);
-            }
+        if (showingWebFallback) {
+            switchModeBarBtn.setText(detectedStreams.isEmpty() ? "原生剧场" : "● 原生高清");
+            switchModeBarBtn.setTextColor(0xFF6EE7B7);
         } else {
-            if (!detectedStreams.isEmpty()) {
-                switchModeBarBtn.setText("● 原生高清");
-                switchModeBarBtn.setTextColor(0xFF6EE7B7);
-                switchModeBarBtn.setVisibility(View.VISIBLE);
-            } else {
-                switchModeBarBtn.setVisibility(View.GONE);
-            }
+            switchModeBarBtn.setText("网页互动");
+            switchModeBarBtn.setTextColor(0xFF93C5FD);
         }
+        switchModeBarBtn.setVisibility(View.VISIBLE);
+    }
+
+    private void showNativeStage() {
+        showingWebFallback = false;
+        if (web != null) web.setVisibility(View.INVISIBLE);
+        if (nativeShell != null) {
+            nativeShell.setVisibility(View.VISIBLE);
+            nativeShell.bringToFront();
+        }
+        updateModeBarBtn();
+        updatePosterState();
+        updateWebStatusText();
     }
 
     private void ensureNativeShell() {
@@ -465,80 +580,469 @@ public class LivePlayerActivity extends Activity {
         nativeShell.setOrientation(LinearLayout.VERTICAL);
         nativeShell.setBackgroundColor(0xFF0A0B0E);
 
-        // 16:9 精准满宽视频画布（始终持有 VideoView，全屏时原位展开避免 SurfaceView 重建中断）
+        // 1. 顶部 16:9 纯黑电影级视频舞台
         nativeVideoBox = new FrameLayout(this);
         nativeVideoBox.setBackgroundColor(Color.BLACK);
         nativeShell.addView(nativeVideoBox, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, calc169Height()));
 
-        nativeExitFullBtn = makePillBtn("退出全屏");
-        nativeExitFullBtn.setBackgroundColor(0xAA111827);
-        nativeExitFullBtn.setVisibility(View.GONE);
-        FrameLayout.LayoutParams exitLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-        exitLp.topMargin = dp(14);
-        exitLp.rightMargin = dp(18);
-        nativeExitFullBtn.setOnClickListener(v -> toggleNativeFullscreen());
-        nativeVideoBox.addView(nativeExitFullBtn, exitLp);
+        buildStagePosterOverlay();
+        buildDualCamSubWindow();
+        buildCustomCinemaOverlay();
 
-        // 原生控制栏：播放/暂停 · -15s · +15s · 倍速 · 横屏全屏
-        nativeCtrlScroll = new android.widget.HorizontalScrollView(this);
-        nativeCtrlScroll.setHorizontalScrollBarEnabled(false);
-        nativeCtrlScroll.setBackgroundColor(0xFF14161D);
+        // 2. 下半屏 3 标签原生课堂工作台（方案 C）
+        buildWorkbenchTabs();
 
-        LinearLayout ctrlRow = new LinearLayout(this);
-        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
-        ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
-        ctrlRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+        stageArea.addView(nativeShell, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
 
-        playPauseBtn = makePillBtn("暂停");
-        playPauseBtn.setOnClickListener(v -> {
-            if (videoView == null) return;
-            if (videoView.isPlaying()) {
-                videoView.pause();
-                playPauseBtn.setText("播放");
-            } else {
-                videoView.start();
-                playPauseBtn.setText("暂停");
+    private void buildStagePosterOverlay() {
+        stagePoster = new LinearLayout(this);
+        stagePoster.setOrientation(LinearLayout.VERTICAL);
+        stagePoster.setGravity(Gravity.CENTER);
+        stagePoster.setBackgroundColor(0xFF0C0E14);
+        stagePoster.setPadding(dp(22), dp(16), dp(22), dp(16));
+
+        posterSpinner = new ProgressBar(this);
+        stagePoster.addView(posterSpinner, new LinearLayout.LayoutParams(dp(30), dp(30)));
+
+        posterBadge = new TextView(this);
+        posterBadge.setText("正在后台静默获取高清视频流…");
+        posterBadge.setTextColor(0xFF60A5FA);
+        posterBadge.setTextSize(12);
+        posterBadge.setTypeface(null, Typeface.BOLD);
+        posterBadge.setPadding(0, dp(8), 0, dp(4));
+        stagePoster.addView(posterBadge);
+
+        posterTitle = new TextView(this);
+        posterTitle.setText(titleText.isEmpty() ? "课堂影院准备中" : titleText);
+        posterTitle.setTextColor(0xFFF5F5F7);
+        posterTitle.setTextSize(15.5f);
+        posterTitle.setTypeface(null, Typeface.BOLD);
+        posterTitle.setGravity(Gravity.CENTER);
+        posterTitle.setMaxLines(2);
+        stagePoster.addView(posterTitle);
+
+        posterSub = new TextView(this);
+        posterSub.setText("已屏蔽电脑版网页杂乱布局，拿到高清流后自动起播");
+        posterSub.setTextColor(0xFF9CA3AF);
+        posterSub.setTextSize(12);
+        posterSub.setGravity(Gravity.CENTER);
+        posterSub.setPadding(0, dp(4), 0, dp(10));
+        stagePoster.addView(posterSub);
+
+        posterActions = new LinearLayout(this);
+        posterActions.setOrientation(LinearLayout.HORIZONTAL);
+        posterActions.setGravity(Gravity.CENTER);
+        posterActions.setVisibility(View.GONE);
+
+        Button retryBtn = makePillBtn("重试抓流");
+        retryBtn.setOnClickListener(v -> {
+            posterSpinner.setVisibility(View.VISIBLE);
+            posterActions.setVisibility(View.GONE);
+            posterBadge.setText("正在重新探测高清视频流…");
+            String sniffUrl = !primaryUrl.isEmpty() ? primaryUrl : fallbackWebUrl;
+            if (!sniffUrl.isEmpty()) startHeadlessSniff(sniffUrl);
+        });
+        posterActions.addView(retryBtn);
+
+        Button goWebBtn = makePillBtn("切入网页播放");
+        UiChrome.stylePill(goWebBtn, true, true);
+        addWithGap(posterActions, goWebBtn);
+        goWebBtn.setOnClickListener(v -> {
+            userForcedWeb = true;
+            openWebFallback(!fallbackWebUrl.isEmpty() ? fallbackWebUrl : primaryUrl);
+        });
+        posterActions.addView(goWebBtn);
+
+        stagePoster.addView(posterActions);
+        nativeVideoBox.addView(stagePoster, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** 双机位同屏小窗（主画面看 PPT，角落小窗看老师，点一下立即互换大小屏） */
+    private void buildDualCamSubWindow() {
+        dualCamBox = new FrameLayout(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF000000);
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), 0x55FFFFFF);
+        dualCamBox.setBackground(bg);
+        dualCamBox.setClipToOutline(true);
+        dualCamBox.setVisibility(View.GONE);
+
+        dualCamVideo = new VideoView(this);
+        dualCamBox.addView(dualCamVideo, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        dualCamLabel = new TextView(this);
+        dualCamLabel.setText("机位 2 · 点此互换");
+        dualCamLabel.setTextColor(Color.WHITE);
+        dualCamLabel.setTextSize(10);
+        dualCamLabel.setBackgroundColor(0x88000000);
+        dualCamLabel.setPadding(dp(6), dp(2), dp(6), dp(2));
+        dualCamBox.addView(dualCamLabel, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        dualCamBox.setOnClickListener(v -> swapDualCamera());
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(132), dp(76), Gravity.TOP | Gravity.END);
+        lp.topMargin = dp(10);
+        lp.rightMargin = dp(10);
+        nativeVideoBox.addView(dualCamBox, lp);
+    }
+
+    /** 自研苹果风半透原生播控层 + 手势识别（彻底替代上古 Android MediaController） */
+    private void buildCustomCinemaOverlay() {
+        cinemaOverlay = new FrameLayout(this);
+        cinemaOverlay.setVisibility(View.GONE);
+
+        // 手势 HUD 浮标（居中显示亮度 / 音量 / 进度 / ±15s）
+        gestureHud = new TextView(this);
+        gestureHud.setTextColor(Color.WHITE);
+        gestureHud.setTextSize(14);
+        gestureHud.setTypeface(null, Typeface.BOLD);
+        gestureHud.setPadding(dp(16), dp(8), dp(16), dp(8));
+        GradientDrawable hudBg = new GradientDrawable();
+        hudBg.setColor(0xCC1C1C1E);
+        hudBg.setCornerRadius(dp(999));
+        gestureHud.setBackground(hudBg);
+        gestureHud.setVisibility(View.GONE);
+        nativeVideoBox.addView(gestureHud, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        // 底部半透渐隐播控条
+        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
+        bottomBar.setGravity(Gravity.CENTER_VERTICAL);
+        bottomBar.setPadding(dp(10), dp(10), dp(10), dp(10));
+        GradientDrawable scrim = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x00000000, 0xCC0A0B0E});
+        bottomBar.setBackground(scrim);
+
+        ovPlayBtn = makeBarBtn("⏸");
+        ovPlayBtn.setTextSize(15);
+        ovPlayBtn.setOnClickListener(v -> toggleNativePlayPause());
+        bottomBar.addView(ovPlayBtn);
+
+        ovTimeCur = new TextView(this);
+        ovTimeCur.setText("00:00");
+        ovTimeCur.setTextColor(0xFFE5E7EB);
+        ovTimeCur.setTextSize(11.5f);
+        bottomBar.addView(ovTimeCur);
+
+        ovSeekBar = new SeekBar(this);
+        ovSeekBar.setMax(1000);
+        ovSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {
+                userSeeking = true;
+                cancelAutoHideOverlay();
+            }
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (fromUser && videoView != null) {
+                    int dur = videoView.getDuration();
+                    if (dur > 0) {
+                        int targetMs = (int) ((long) dur * progress / 1000L);
+                        ovTimeCur.setText(formatMs(targetMs));
+                    }
+                }
+            }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                userSeeking = false;
+                if (videoView != null) {
+                    int dur = videoView.getDuration();
+                    if (dur > 0) {
+                        int targetMs = (int) ((long) dur * seekBar.getProgress() / 1000L);
+                        videoView.seekTo(targetMs);
+                        syncDualCamPosition(targetMs);
+                    }
+                }
+                scheduleAutoHideOverlay();
             }
         });
-        ctrlRow.addView(playPauseBtn);
+        LinearLayout.LayoutParams skLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        skLp.leftMargin = dp(4);
+        skLp.rightMargin = dp(4);
+        bottomBar.addView(ovSeekBar, skLp);
 
-        Button back15 = makePillBtn("-15s");
-        addWithGap(ctrlRow, back15);
-        back15.setOnClickListener(v -> seekRelative(-15000));
+        ovTimeDur = new TextView(this);
+        ovTimeDur.setText("00:00");
+        ovTimeDur.setTextColor(0xFF9CA3AF);
+        ovTimeDur.setTextSize(11.5f);
+        bottomBar.addView(ovTimeDur);
 
-        Button fwd15 = makePillBtn("+15s");
-        addWithGap(ctrlRow, fwd15);
-        fwd15.setOnClickListener(v -> seekRelative(15000));
+        ovSpeedBtn = makeBarBtn("1.0x");
+        ovSpeedBtn.setTextSize(12);
+        ovSpeedBtn.setTextColor(0xFF93C5FD);
+        ovSpeedBtn.setOnClickListener(v -> {
+            speedIdx = (speedIdx + 1) % SPEEDS.length;
+            applyPlaybackSpeed();
+            scheduleAutoHideOverlay();
+        });
+        bottomBar.addView(ovSpeedBtn);
+
+        ovFullBtn = makeBarBtn("全屏");
+        ovFullBtn.setTextSize(12);
+        ovFullBtn.setOnClickListener(v -> toggleNativeFullscreen());
+        bottomBar.addView(ovFullBtn);
+
+        cinemaOverlay.addView(bottomBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        nativeVideoBox.addView(cinemaOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        installCinemaGestures();
+    }
+
+    private void installCinemaGestures() {
+        final GestureDetector detector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (!showingNativeVideo) return false;
+                setOverlayVisible(!overlayVisible);
+                return true;
+            }
+
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                if (!showingNativeVideo || videoView == null) return false;
+                int w = Math.max(1, nativeVideoBox.getWidth());
+                float rx = e.getX() / w;
+                if (rx < 0.35f) {
+                    seekRelative(-15000);
+                    flashHud("⏪ 快退 15 秒");
+                } else if (rx > 0.65f) {
+                    seekRelative(15000);
+                    flashHud("快进 15 秒 ⏩");
+                } else {
+                    toggleNativePlayPause();
+                    flashHud(videoView.isPlaying() ? "▶ 继续播放" : "⏸ 已暂停");
+                }
+                return true;
+            }
+        });
+
+        final float[] downX = {0f}, downY = {0f};
+        final int[] dragMode = {0}; // 0=none, 1=seek, 2=bright, 3=volume
+        final int[] startPosMs = {0};
+        final float[] startBright = {0.5f};
+        final int[] startVol = {5};
+        final int[] maxVol = {15};
+        final int[] pendingSeekMs = {-1};
+
+        nativeVideoBox.setOnTouchListener((v, ev) -> {
+            if (!showingNativeVideo || inPipMode) return false;
+            detector.onTouchEvent(ev);
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                downX[0] = ev.getX();
+                downY[0] = ev.getY();
+                dragMode[0] = 0;
+                pendingSeekMs[0] = -1;
+                if (videoView != null) startPosMs[0] = Math.max(0, videoView.getCurrentPosition());
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                startBright[0] = lp.screenBrightness < 0 ? 0.5f : lp.screenBrightness;
+                try {
+                    AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                    if (am != null) {
+                        startVol[0] = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                        maxVol[0] = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                    }
+                } catch (Throwable ignored) { }
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                float dx = ev.getX() - downX[0];
+                float dy = ev.getY() - downY[0];
+                if (dragMode[0] == 0 && (Math.abs(dx) > dp(16) || Math.abs(dy) > dp(16))) {
+                    if (Math.abs(dx) > Math.abs(dy)) {
+                        dragMode[0] = 1;
+                    } else {
+                        dragMode[0] = (downX[0] < nativeVideoBox.getWidth() * 0.5f) ? 2 : 3;
+                    }
+                }
+                if (dragMode[0] == 1 && videoView != null) {
+                    int dur = videoView.getDuration();
+                    if (dur > 0) {
+                        int delta = Math.round((dx / Math.max(1, nativeVideoBox.getWidth())) * 90000f);
+                        int next = Math.max(0, Math.min(dur, startPosMs[0] + delta));
+                        pendingSeekMs[0] = next;
+                        showHud(formatMs(next) + " / " + formatMs(dur));
+                    }
+                } else if (dragMode[0] == 2) {
+                    float nextB = Math.max(0.05f, Math.min(1.0f, startBright[0] - dy / Math.max(1, nativeVideoBox.getHeight())));
+                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    lp.screenBrightness = nextB;
+                    getWindow().setAttributes(lp);
+                    showHud("☀ 亮度 " + Math.round(nextB * 100) + "%");
+                } else if (dragMode[0] == 3) {
+                    try {
+                        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                        if (am != null) {
+                            float frac = -dy / Math.max(1, nativeVideoBox.getHeight());
+                            int nextV = Math.max(0, Math.min(maxVol[0], Math.round(startVol[0] + frac * maxVol[0])));
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, nextV, 0);
+                            showHud("🔊 音量 " + Math.round(nextV * 100f / maxVol[0]) + "%");
+                        }
+                    } catch (Throwable ignored) { }
+                }
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                if (dragMode[0] == 1 && pendingSeekMs[0] >= 0 && videoView != null) {
+                    videoView.seekTo(pendingSeekMs[0]);
+                    syncDualCamPosition(pendingSeekMs[0]);
+                }
+                if (dragMode[0] != 0) hideHudDelayed(450);
+                dragMode[0] = 0;
+            }
+            return true;
+        });
+    }
+
+    private void showHud(String txt) {
+        if (gestureHud == null) return;
+        gestureHud.setText(txt);
+        gestureHud.setVisibility(View.VISIBLE);
+        gestureHud.bringToFront();
+    }
+
+    private void flashHud(String txt) {
+        showHud(txt);
+        hideHudDelayed(750);
+    }
+
+    private void hideHudDelayed(long ms) {
+        mainHandler.postDelayed(() -> {
+            if (gestureHud != null) gestureHud.setVisibility(View.GONE);
+        }, ms);
+    }
+
+    private void setOverlayVisible(boolean show) {
+        overlayVisible = show;
+        if (cinemaOverlay != null) {
+            cinemaOverlay.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) cinemaOverlay.bringToFront();
+        }
+        if (dualCamBox != null && dualCamEnabled) dualCamBox.bringToFront();
+        if (show) scheduleAutoHideOverlay();
+        else cancelAutoHideOverlay();
+    }
+
+    private void scheduleAutoHideOverlay() {
+        cancelAutoHideOverlay();
+        hideOverlayRunnable = () -> {
+            if (!userSeeking && showingNativeVideo && videoView != null && videoView.isPlaying()) {
+                setOverlayVisible(false);
+            }
+        };
+        mainHandler.postDelayed(hideOverlayRunnable, 3600);
+    }
+
+    private void cancelAutoHideOverlay() {
+        if (hideOverlayRunnable != null) mainHandler.removeCallbacks(hideOverlayRunnable);
+    }
+
+    private void startProgressTicker() {
+        stopProgressTicker();
+        progressTickRunnable = new Runnable() {
+            @Override public void run() {
+                if (!isFinishing() && showingNativeVideo && videoView != null && !userSeeking) {
+                    try {
+                        int pos = Math.max(0, videoView.getCurrentPosition());
+                        int dur = Math.max(0, videoView.getDuration());
+                        if (ovTimeCur != null) ovTimeCur.setText(formatMs(pos));
+                        if (ovTimeDur != null) ovTimeDur.setText(dur > 0 ? formatMs(dur) : "直播中");
+                        if (ovSeekBar != null && dur > 0) {
+                            ovSeekBar.setProgress((int) ((long) pos * 1000L / dur));
+                        }
+                    } catch (Throwable ignored) { }
+                }
+                mainHandler.postDelayed(this, 500);
+            }
+        };
+        mainHandler.post(progressTickRunnable);
+    }
+
+    private void stopProgressTicker() {
+        if (progressTickRunnable != null) mainHandler.removeCallbacks(progressTickRunnable);
+    }
+
+    /** 方案 C：下半屏 3 标签原生课堂工作台（课堂详情 · 时间戳随记 · 本课课件） */
+    private void buildWorkbenchTabs() {
+        workbenchSegBar = new LinearLayout(this);
+        workbenchSegBar.setOrientation(LinearLayout.HORIZONTAL);
+        workbenchSegBar.setBackgroundColor(0xFF14161D);
+        workbenchSegBar.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        tabInfoBtn = makeTabPill("课堂详情");
+        tabNotesBtn = makeTabPill("时间戳随记");
+        tabCwBtn = makeTabPill("本课课件" + (coursewareItems.isEmpty() ? "" : (" (" + coursewareItems.size() + ")")));
+        tabInfoBtn.setOnClickListener(v -> selectWorkbenchTab(0));
+        tabNotesBtn.setOnClickListener(v -> selectWorkbenchTab(1));
+        tabCwBtn.setOnClickListener(v -> selectWorkbenchTab(2));
+
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        workbenchSegBar.addView(tabInfoBtn, tlp);
+        LinearLayout.LayoutParams tlp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        tlp2.leftMargin = dp(6);
+        workbenchSegBar.addView(tabNotesBtn, tlp2);
+        LinearLayout.LayoutParams tlp3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        tlp3.leftMargin = dp(6);
+        workbenchSegBar.addView(tabCwBtn, tlp3);
+        nativeShell.addView(workbenchSegBar);
+
+        workbenchBody = new FrameLayout(this);
+        workbenchBody.setBackgroundColor(0xFF0A0B0E);
+        UiChrome.applyBottomInset(workbenchBody, 8);
+
+        // Tab 0: 课堂详情 + 快捷播控 + 机位切换
+        tabInfoScroll = new ScrollView(this);
+        LinearLayout infoBox = new LinearLayout(this);
+        infoBox.setOrientation(LinearLayout.VERTICAL);
+        infoBox.setPadding(dp(16), dp(14), dp(16), dp(24));
+
+        android.widget.HorizontalScrollView ctrlScroll = new android.widget.HorizontalScrollView(this);
+        ctrlScroll.setHorizontalScrollBarEnabled(false);
+        nativeCtrlRow = new LinearLayout(this);
+        nativeCtrlRow.setOrientation(LinearLayout.HORIZONTAL);
+        nativeCtrlRow.setPadding(0, 0, 0, dp(12));
+
+        playPauseBtn = makePillBtn("暂停");
+        playPauseBtn.setOnClickListener(v -> toggleNativePlayPause());
+        nativeCtrlRow.addView(playPauseBtn);
+
+        Button b15 = makePillBtn("-15s");
+        addWithGap(nativeCtrlRow, b15);
+        b15.setOnClickListener(v -> seekRelative(-15000));
+
+        Button f15 = makePillBtn("+15s");
+        addWithGap(nativeCtrlRow, f15);
+        f15.setOnClickListener(v -> seekRelative(15000));
 
         speedBtn = makePillBtn("1.0x");
-        addWithGap(ctrlRow, speedBtn);
+        addWithGap(nativeCtrlRow, speedBtn);
         speedBtn.setOnClickListener(v -> {
             speedIdx = (speedIdx + 1) % SPEEDS.length;
             applyPlaybackSpeed();
         });
 
+        dualCamBtn = makePillBtn("双机位同屏");
+        dualCamBtn.setVisibility(View.GONE);
+        addWithGap(nativeCtrlRow, dualCamBtn);
+        dualCamBtn.setOnClickListener(v -> toggleDualCamera());
+
         Button fullBtn = makePillBtn("横屏全屏");
         UiChrome.stylePill(fullBtn, true, true);
-        addWithGap(ctrlRow, fullBtn);
+        addWithGap(nativeCtrlRow, fullBtn);
         fullBtn.setOnClickListener(v -> toggleNativeFullscreen());
 
-        nativeCtrlScroll.addView(ctrlRow);
-        nativeShell.addView(nativeCtrlScroll);
+        ctrlScroll.addView(nativeCtrlRow);
+        infoBox.addView(ctrlScroll);
 
-        // 多机位切换行
         streamSwitchRow = new LinearLayout(this);
         streamSwitchRow.setOrientation(LinearLayout.HORIZONTAL);
-        streamSwitchRow.setPadding(dp(12), dp(10), dp(12), dp(4));
+        streamSwitchRow.setPadding(0, 0, 0, dp(12));
         streamSwitchRow.setVisibility(View.GONE);
-        nativeShell.addView(streamSwitchRow);
-
-        // 课堂详情区（干净无干扰）
-        nativeInfoScroll = new ScrollView(this);
-        LinearLayout infoBox = new LinearLayout(this);
-        infoBox.setOrientation(LinearLayout.VERTICAL);
-        infoBox.setPadding(dp(16), dp(14), dp(16), dp(24));
+        infoBox.addView(streamSwitchRow);
 
         TextView tView = new TextView(this);
         tView.setText(titleText.isEmpty() ? "课堂直播与录播" : titleText);
@@ -554,11 +1058,218 @@ public class LivePlayerActivity extends Activity {
         metaTextView.setPadding(0, dp(10), 0, 0);
         infoBox.addView(metaTextView);
         refreshMetaText();
+        tabInfoScroll.addView(infoBox);
+        workbenchBody.addView(tabInfoScroll);
 
-        nativeInfoScroll.addView(infoBox);
-        nativeShell.addView(nativeInfoScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        stageArea.addView(nativeShell, 0, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // Tab 1: 时间戳随记工作台（边看边记 [mm:ss]，点击时间跳回对应秒数）
+        tabNotesPanel = new LinearLayout(this);
+        tabNotesPanel.setOrientation(LinearLayout.VERTICAL);
+        tabNotesPanel.setPadding(dp(14), dp(12), dp(14), dp(16));
+        tabNotesPanel.setVisibility(View.GONE);
+
+        LinearLayout noteCompose = new LinearLayout(this);
+        noteCompose.setOrientation(LinearLayout.HORIZONTAL);
+        noteCompose.setGravity(Gravity.CENTER_VERTICAL);
+
+        noteInput = new EditText(this);
+        noteInput.setHint("记一条带当前时间点的课堂笔记…");
+        noteInput.setHintTextColor(0xFF6B7280);
+        noteInput.setTextColor(0xFFF5F5F7);
+        noteInput.setTextSize(13.5f);
+        noteInput.setPadding(dp(12), dp(9), dp(12), dp(9));
+        GradientDrawable inpBg = new GradientDrawable();
+        inpBg.setColor(0xFF1C1E26);
+        inpBg.setCornerRadius(dp(12));
+        noteInput.setBackground(inpBg);
+        noteCompose.addView(noteInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        Button saveNoteBtn = makePillBtn("记时间戳");
+        UiChrome.stylePill(saveNoteBtn, true, true);
+        addWithGap(noteCompose, saveNoteBtn);
+        saveNoteBtn.setOnClickListener(v -> addTimestampedNote());
+        tabNotesPanel.addView(noteCompose);
+
+        ScrollView notesScroll = new ScrollView(this);
+        notesListBox = new LinearLayout(this);
+        notesListBox.setOrientation(LinearLayout.VERTICAL);
+        notesListBox.setPadding(0, dp(10), 0, dp(16));
+        notesScroll.addView(notesListBox);
+        tabNotesPanel.addView(notesScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        rebuildNotesList();
+        workbenchBody.addView(tabNotesPanel);
+
+        // Tab 2: 本课课件伴读列表
+        tabCwScroll = new ScrollView(this);
+        tabCwScroll.setVisibility(View.GONE);
+        cwListBox = new LinearLayout(this);
+        cwListBox.setOrientation(LinearLayout.VERTICAL);
+        cwListBox.setPadding(dp(14), dp(12), dp(14), dp(20));
+        tabCwScroll.addView(cwListBox);
+        rebuildCoursewareList();
+        workbenchBody.addView(tabCwScroll);
+
+        nativeShell.addView(workbenchBody, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        selectWorkbenchTab(0);
+    }
+
+    private void selectWorkbenchTab(int idx) {
+        activeWorkbenchTab = idx;
+        UiChrome.stylePill(tabInfoBtn, idx == 0, true);
+        UiChrome.stylePill(tabNotesBtn, idx == 1, true);
+        UiChrome.stylePill(tabCwBtn, idx == 2, true);
+        if (tabInfoScroll != null) tabInfoScroll.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
+        if (tabNotesPanel != null) tabNotesPanel.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
+        if (tabCwScroll != null) tabCwScroll.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
+    }
+
+    private void addTimestampedNote() {
+        String txt = noteInput == null ? "" : noteInput.getText().toString().trim();
+        if (txt.isEmpty()) {
+            Toast.makeText(this, "先输入一句课堂重点再记录", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int sec = (videoView != null && showingNativeVideo) ? Math.max(0, videoView.getCurrentPosition() / 1000) : 0;
+        String stamp = formatMs(sec * 1000);
+        try {
+            JSONObject item = new JSONObject();
+            item.put("courseId", courseId);
+            item.put("courseName", courseName.isEmpty() ? titleText : courseName);
+            item.put("lectureTitle", titleText);
+            item.put("timeSec", sec);
+            item.put("stamp", stamp);
+            item.put("text", txt);
+            item.put("createdAt", System.currentTimeMillis());
+            liveNotesList.add(0, item);
+            persistPendingLiveNote(item);
+            if (noteInput != null) noteInput.setText("");
+            rebuildNotesList();
+            Toast.makeText(this, "已记录 [" + stamp + "] 并同步至随记本", Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) { }
+    }
+
+    private void persistPendingLiveNote(JSONObject note) {
+        try {
+            SharedPreferences sp = getSharedPreferences(PREF_LIVE_NOTES, MODE_PRIVATE);
+            String cur = sp.getString(KEY_PENDING_NOTES, "[]");
+            JSONArray arr = new JSONArray(cur.isEmpty() ? "[]" : cur);
+            arr.put(note);
+            sp.edit().putString(KEY_PENDING_NOTES, arr.toString()).apply();
+        } catch (Throwable ignored) { }
+    }
+
+    private void rebuildNotesList() {
+        if (notesListBox == null) return;
+        notesListBox.removeAllViews();
+        if (liveNotesList.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("还没有课堂时间戳随记 · 输入重点点「记时间戳」自动带入当前秒数，后续轻点时间点即可回跳对应画面。");
+            empty.setTextColor(0xFF6B7280);
+            empty.setTextSize(13);
+            empty.setPadding(dp(4), dp(14), dp(4), dp(10));
+            notesListBox.addView(empty);
+            return;
+        }
+        for (JSONObject n : liveNotesList) {
+            final int sec = n.optInt("timeSec", -1);
+            String stamp = n.optString("stamp", sec >= 0 ? formatMs(sec * 1000) : "");
+            String body = n.optString("text", n.optString("body", n.optString("title", "")));
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(dp(12), dp(10), dp(12), dp(10));
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setColor(0xFF161820);
+            cbg.setCornerRadius(dp(12));
+            card.setBackground(cbg);
+
+            if (!stamp.isEmpty() && sec >= 0) {
+                TextView pill = new TextView(this);
+                pill.setText(stamp);
+                pill.setTextColor(0xFF60A5FA);
+                pill.setTextSize(12);
+                pill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                pill.setPadding(dp(8), dp(4), dp(8), dp(4));
+                GradientDrawable pbg = new GradientDrawable();
+                pbg.setColor(0x26409CFF);
+                pbg.setCornerRadius(dp(8));
+                pill.setBackground(pbg);
+                pill.setOnClickListener(v -> {
+                    if (videoView != null && showingNativeVideo) {
+                        videoView.seekTo(sec * 1000);
+                        syncDualCamPosition(sec * 1000);
+                        flashHud("跳转至 " + stamp);
+                    }
+                });
+                card.addView(pill);
+            }
+
+            TextView tv = new TextView(this);
+            tv.setText(body);
+            tv.setTextColor(0xFFE5E7EB);
+            tv.setTextSize(13.5f);
+            tv.setPadding(dp(10), 0, 0, 0);
+            card.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.bottomMargin = dp(8);
+            notesListBox.addView(card, clp);
+        }
+    }
+
+    private void rebuildCoursewareList() {
+        if (cwListBox == null) return;
+        cwListBox.removeAllViews();
+        if (coursewareItems.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无本课已缓存课件 · 在课程详情页点「离线缓存」后，看回放时即可在这里直接伴读 PPT / PDF。");
+            empty.setTextColor(0xFF6B7280);
+            empty.setTextSize(13);
+            empty.setPadding(dp(4), dp(14), dp(4), dp(10));
+            cwListBox.addView(empty);
+            return;
+        }
+        for (final JSONObject f : coursewareItems) {
+            final String name = f.optString("name", "课件");
+            final String path = f.optString("localPath", "");
+            final String key = f.optString("key", name);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(11), dp(12), dp(11));
+            GradientDrawable rbg = new GradientDrawable();
+            rbg.setColor(0xFF161820);
+            rbg.setCornerRadius(dp(12));
+            row.setBackground(rbg);
+
+            TextView nv = new TextView(this);
+            nv.setText(name);
+            nv.setTextColor(0xFFF5F5F7);
+            nv.setTextSize(13.5f);
+            nv.setSingleLine(true);
+            nv.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            row.addView(nv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+            Button openBtn = makePillBtn("打开");
+            UiChrome.stylePill(openBtn, true, true);
+            addWithGap(row, openBtn);
+            openBtn.setOnClickListener(v -> {
+                if (path.isEmpty()) return;
+                Intent pi = new Intent(this, FilePreviewActivity.class);
+                pi.putExtra("localFilePath", path);
+                pi.putExtra("fileName", name);
+                pi.putExtra("fileKey", key);
+                pi.putExtra("courseId", courseId);
+                pi.putExtra("courseName", courseName.isEmpty() ? titleText : courseName);
+                startActivity(pi);
+            });
+
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(8);
+            cwListBox.addView(row, rlp);
+        }
     }
 
     private int calc169Height() {
@@ -581,8 +1292,27 @@ public class LivePlayerActivity extends Activity {
         if (!metaTime.isEmpty()) sb.append("活动时间：").append(metaTime).append("\n");
         if (!metaRoom.isEmpty()) sb.append("地点：").append(metaRoom).append("\n");
         if (!metaType.isEmpty()) sb.append("类型：").append(metaType).append("\n");
-        sb.append("点击画面可呼出进度条 · 支持倍速与横屏全屏");
+        sb.append("手势提示：双击左右 ±15s · 横滑拖进度 · 左滑调亮度 · 右滑调音量");
         metaTextView.setText(sb.toString());
+    }
+
+    private void toggleNativePlayPause() {
+        if (videoView == null) return;
+        if (videoView.isPlaying()) {
+            videoView.pause();
+            if (dualCamEnabled && dualCamVideo != null) {
+                try { dualCamVideo.pause(); } catch (Throwable ignored) { }
+            }
+            if (playPauseBtn != null) playPauseBtn.setText("播放");
+            if (ovPlayBtn != null) ovPlayBtn.setText("▶");
+        } else {
+            videoView.start();
+            if (dualCamEnabled && dualCamVideo != null) {
+                try { dualCamVideo.start(); } catch (Throwable ignored) { }
+            }
+            if (playPauseBtn != null) playPauseBtn.setText("暂停");
+            if (ovPlayBtn != null) ovPlayBtn.setText("⏸");
+        }
     }
 
     private void seekRelative(int deltaMs) {
@@ -593,12 +1323,17 @@ public class LivePlayerActivity extends Activity {
             int next = Math.max(0, pos + deltaMs);
             if (dur > 0) next = Math.min(dur - 500, next);
             videoView.seekTo(next);
+            syncDualCamPosition(next);
         } catch (Throwable ignored) { }
     }
 
     private void rebuildStreamButtons() {
         if (streamSwitchRow == null) return;
         streamSwitchRow.removeAllViews();
+        if (dualCamBtn != null) {
+            dualCamBtn.setVisibility(detectedStreams.size() >= 2 ? View.VISIBLE : View.GONE);
+            UiChrome.stylePill(dualCamBtn, dualCamEnabled, true);
+        }
         if (detectedStreams.size() <= 1) {
             streamSwitchRow.setVisibility(View.GONE);
             return;
@@ -607,9 +1342,7 @@ public class LivePlayerActivity extends Activity {
         for (int i = 0; i < detectedStreams.size(); i++) {
             final int idx = i;
             Button b = makePillBtn(detectedStreams.get(i)[1]);
-            if (i == currentStreamIdx) {
-                UiChrome.stylePill(b, true, true);
-            }
+            if (i == currentStreamIdx) UiChrome.stylePill(b, true, true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             if (i > 0) lp.leftMargin = dp(8);
@@ -618,28 +1351,88 @@ public class LivePlayerActivity extends Activity {
         }
     }
 
+    private void toggleDualCamera() {
+        if (detectedStreams.size() < 2) return;
+        dualCamEnabled = !dualCamEnabled;
+        if (dualCamBtn != null) UiChrome.stylePill(dualCamBtn, dualCamEnabled, true);
+        if (!dualCamEnabled) {
+            stopDualCam();
+            return;
+        }
+        secondaryStreamIdx = (currentStreamIdx == 0) ? 1 : 0;
+        startDualCam(secondaryStreamIdx);
+    }
+
+    private void startDualCam(int idx) {
+        if (dualCamBox == null || dualCamVideo == null || idx < 0 || idx >= detectedStreams.size()) return;
+        String url = detectedStreams.get(idx)[0];
+        String lbl = detectedStreams.get(idx)[1];
+        dualCamLabel.setText(lbl + " · 点此互换");
+        dualCamBox.setVisibility(View.VISIBLE);
+        dualCamBox.bringToFront();
+        try {
+            dualCamVideo.stopPlayback();
+            dualCamVideo.setOnPreparedListener(mp -> {
+                try {
+                    mp.setVolume(0f, 0f); // 小窗静音，主屏发声，绝不回音
+                    if (videoView != null && videoView.getCurrentPosition() > 0) {
+                        mp.seekTo(videoView.getCurrentPosition());
+                    }
+                    mp.start();
+                } catch (Throwable ignored) { }
+            });
+            dualCamVideo.setVideoURI(Uri.parse(url), buildAuthHeaders());
+            dualCamVideo.start();
+        } catch (Throwable ignored) { }
+    }
+
+    private void stopDualCam() {
+        if (dualCamVideo != null) {
+            try { dualCamVideo.stopPlayback(); } catch (Throwable ignored) { }
+        }
+        if (dualCamBox != null) dualCamBox.setVisibility(View.GONE);
+    }
+
+    private void swapDualCamera() {
+        if (detectedStreams.size() < 2) return;
+        int oldMain = currentStreamIdx;
+        int nextMain = secondaryStreamIdx;
+        secondaryStreamIdx = oldMain;
+        openNativeVideo(nextMain);
+        if (dualCamEnabled) startDualCam(secondaryStreamIdx);
+        flashHud("已切换主画面：" + detectedStreams.get(nextMain)[1]);
+    }
+
+    private void syncDualCamPosition(int posMs) {
+        if (dualCamEnabled && dualCamVideo != null) {
+            try { dualCamVideo.seekTo(posMs); } catch (Throwable ignored) { }
+        }
+    }
+
     private void openNativeVideo(final int index) {
         if (detectedStreams.isEmpty()) {
-            openInWebView(!fallbackWebUrl.isEmpty() ? fallbackWebUrl : primaryUrl);
+            updatePosterState();
             return;
         }
         currentStreamIdx = Math.max(0, Math.min(detectedStreams.size() - 1, index));
         final String streamUrl = detectedStreams.get(currentStreamIdx)[0];
 
         showingNativeVideo = true;
-        updateModeBarBtn();
-        updateWebStatusText();
+        showingWebFallback = false;
         if (noStreamHintRunnable != null) mainHandler.removeCallbacks(noStreamHintRunnable);
         if (web != null) {
             try {
-                // 停止网页内嵌播放器音轨，避免双声道重叠
                 web.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();m.muted=true;}catch(e){}})", null);
             } catch (Throwable ignored) { }
             web.onPause();
-            web.setVisibility(View.GONE);
+            web.setVisibility(View.INVISIBLE);
         }
         ensureNativeShell();
         nativeShell.setVisibility(View.VISIBLE);
+        nativeShell.bringToFront();
+        if (stagePoster != null) stagePoster.setVisibility(View.GONE);
+        updateModeBarBtn();
+        updateWebStatusText();
         rebuildStreamButtons();
 
         if (videoView != null) {
@@ -648,29 +1441,37 @@ public class LivePlayerActivity extends Activity {
             videoView = null;
             activeMediaPlayer = null;
         }
-        loadingBar.setVisibility(View.VISIBLE);
 
         videoView = new VideoView(this);
         nativeVideoBox.addView(videoView, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
-        if (nativeExitFullBtn != null) nativeExitFullBtn.bringToFront();
-
-        mediaController = new MediaController(this);
-        mediaController.setAnchorView(nativeVideoBox);
-        videoView.setMediaController(mediaController);
+        setOverlayVisible(true);
 
         videoView.setOnPreparedListener(mp -> {
             activeMediaPlayer = mp;
-            loadingBar.setVisibility(View.GONE);
             applyPlaybackSpeed();
             if (playPauseBtn != null) playPauseBtn.setText("暂停");
+            if (ovPlayBtn != null) ovPlayBtn.setText("⏸");
             try { mp.start(); } catch (Throwable ignored) { }
+            startProgressTicker();
+            scheduleAutoHideOverlay();
+            if (dualCamEnabled && detectedStreams.size() >= 2) {
+                secondaryStreamIdx = (currentStreamIdx == 0) ? 1 : 0;
+                startDualCam(secondaryStreamIdx);
+            }
         });
 
         videoView.setOnErrorListener((mp, what, extra) -> {
-            loadingBar.setVisibility(View.GONE);
-            userForcedWeb = true;
-            if (!fallbackWebUrl.isEmpty()) openInWebView(fallbackWebUrl);
+            showingNativeVideo = false;
+            stopProgressTicker();
+            stopDualCam();
+            if (stagePoster != null) {
+                stagePoster.setVisibility(View.VISIBLE);
+                posterSpinner.setVisibility(View.GONE);
+                posterActions.setVisibility(View.VISIBLE);
+                posterBadge.setText("该线路解码受限");
+                posterSub.setText("可尝试切换其他机位，或点「切入网页播放」使用满宽抽离视口。");
+            }
             return true;
         });
 
@@ -679,14 +1480,16 @@ public class LivePlayerActivity extends Activity {
             videoView.requestFocus();
             videoView.start();
         } catch (Throwable t) {
-            userForcedWeb = true;
-            if (!fallbackWebUrl.isEmpty()) openInWebView(fallbackWebUrl);
+            showingNativeVideo = false;
+            updatePosterState();
         }
     }
 
     private void applyPlaybackSpeed() {
         float sp = SPEEDS[speedIdx];
-        if (speedBtn != null) speedBtn.setText(sp + "x");
+        String label = sp + "x";
+        if (speedBtn != null) speedBtn.setText(label);
+        if (ovSpeedBtn != null) ovSpeedBtn.setText(label);
         if (activeMediaPlayer != null && Build.VERSION.SDK_INT >= 23) {
             try {
                 PlaybackParams params = activeMediaPlayer.getPlaybackParams();
@@ -697,32 +1500,36 @@ public class LivePlayerActivity extends Activity {
     }
 
     private void toggleNativeFullscreen() {
-        if (videoView == null || nativeVideoBox == null) return;
+        if (nativeVideoBox == null) return;
         isNativeFullscreen = !isNativeFullscreen;
         if (isNativeFullscreen) {
             if (topBar != null) topBar.setVisibility(View.GONE);
-            if (nativeCtrlScroll != null) nativeCtrlScroll.setVisibility(View.GONE);
-            if (streamSwitchRow != null) streamSwitchRow.setVisibility(View.GONE);
-            if (nativeInfoScroll != null) nativeInfoScroll.setVisibility(View.GONE);
+            if (workbenchSegBar != null) workbenchSegBar.setVisibility(View.GONE);
+            if (workbenchBody != null) workbenchBody.setVisibility(View.GONE);
             nativeVideoBox.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            if (nativeExitFullBtn != null) {
-                nativeExitFullBtn.setVisibility(View.VISIBLE);
-                nativeExitFullBtn.bringToFront();
-            }
+            if (ovFullBtn != null) ovFullBtn.setText("退出");
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             setImmersiveFullscreen(true);
         } else {
             if (topBar != null) topBar.setVisibility(View.VISIBLE);
-            if (nativeCtrlScroll != null) nativeCtrlScroll.setVisibility(View.VISIBLE);
-            if (streamSwitchRow != null && detectedStreams.size() > 1) streamSwitchRow.setVisibility(View.VISIBLE);
-            if (nativeInfoScroll != null) nativeInfoScroll.setVisibility(View.VISIBLE);
+            if (workbenchSegBar != null) workbenchSegBar.setVisibility(View.VISIBLE);
+            if (workbenchBody != null) workbenchBody.setVisibility(View.VISIBLE);
             nativeVideoBox.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, calc169Height()));
-            if (nativeExitFullBtn != null) nativeExitFullBtn.setVisibility(View.GONE);
+            if (ovFullBtn != null) ovFullBtn.setText("全屏");
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             setImmersiveFullscreen(false);
         }
+    }
+
+    private void toggleWebOverviewScale() {
+        if (web == null) return;
+        webOverviewMode = !webOverviewMode;
+        web.getSettings().setLoadWithOverviewMode(webOverviewMode);
+        if (webScaleBtn != null) UiChrome.stylePill(webScaleBtn, webOverviewMode, true);
+        web.reload();
+        updateWebStatusText();
     }
 
     private void ensureWebView() {
@@ -735,7 +1542,6 @@ public class LivePlayerActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        // 严格 1:1 设备 CSS 分辨率，禁用桌面概览缩放，彻底消除窄条问题
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(false);
         s.setSupportZoom(true);
@@ -784,9 +1590,9 @@ public class LivePlayerActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                loadingBar.setVisibility(View.GONE);
                 injectStreamSniffer(view);
-                injectCinemaReflow(view);
+                if (!webOverviewMode) injectCinemaReflow(view);
+                updatePosterState();
                 updateWebStatusText();
                 scheduleNoStreamHint();
             }
@@ -847,14 +1653,53 @@ public class LivePlayerActivity extends Activity {
             }
         });
 
+        web.setVisibility(View.INVISIBLE);
         stageArea.addView(web, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
-    /**
-     * 早期注入 fetch / XMLHttpRequest 响应监听器：
-     * 在 Angular 拉取直播/录播元数据时即时捕获 .m3u8 / .mp4 真实流地址，无需等待页面内点播。
-     */
+    /** 方案 A 后台静默抓流：在用户无感知的情况下通过隐藏 WebView 捕获直连流与元数据 */
+    private void startHeadlessSniff(String targetUrl) {
+        ensureWebView();
+        web.setVisibility(View.INVISIBLE);
+        web.onResume();
+        syncCookiesToHost(targetUrl);
+        web.loadUrl(targetUrl, buildAuthHeaders());
+        scheduleNoStreamHint();
+    }
+
+    /** 方案 B 网页互动兜底：切出隐藏 WebView 并执行视频 Portal 满宽抽离或等比缩放 */
+    private void openWebFallback(final String targetUrl) {
+        if (isNativeFullscreen) toggleNativeFullscreen();
+        showingNativeVideo = false;
+        showingWebFallback = true;
+        stopProgressTicker();
+        stopDualCam();
+        if (videoView != null) {
+            try { videoView.stopPlayback(); } catch (Throwable ignored) { }
+        }
+        if (nativeShell != null) nativeShell.setVisibility(View.GONE);
+        ensureWebView();
+        web.onResume();
+        web.setVisibility(View.VISIBLE);
+        web.bringToFront();
+        updateModeBarBtn();
+        updateWebStatusText();
+
+        String existing = web.getUrl();
+        boolean alreadyLoaded = existing != null && !existing.isEmpty() && !"about:blank".equals(existing);
+        if (alreadyLoaded) {
+            try {
+                web.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){try{m.muted=false;}catch(e){}})", null);
+            } catch (Throwable ignored) { }
+            injectStreamSniffer(web);
+            if (!webOverviewMode) injectCinemaReflow(web);
+        } else if (targetUrl != null && !targetUrl.isEmpty()) {
+            syncCookiesToHost(targetUrl);
+            web.loadUrl(targetUrl, buildAuthHeaders());
+        }
+    }
+
     private void injectStreamSniffer(WebView view) {
         String js = "(function(){"
                 + "if(window.__GC_LIVE_SNIFF__)return;window.__GC_LIVE_SNIFF__=1;"
@@ -907,8 +1752,8 @@ public class LivePlayerActivity extends Activity {
     }
 
     /**
-     * 沿播放器、黑框占位与中文元信息（主讲人/活动时间/地点）完整祖先链（最多 60 层）展开至 100vw 满宽，
-     * 彻底消除 calc(100% - 260px) 导致的 130px 窄条截断与竖向黑柱，并清除桌面侧栏与右下角 AI 机器人浮球。
+     * 方案 B 播放器节点 Portal 满宽抽离 + 60 层祖先链展开 + AI 浮球屏蔽：
+     * 当处于网页播放兜底模式时，将视频节点/播放器容器直接提升至 100vw × 16:9 顶层黑底舞台，彻底消灭 130px 窄白条。
      */
     private void injectCinemaReflow(WebView view) {
         String js = "(function(){"
@@ -917,14 +1762,15 @@ public class LivePlayerActivity extends Activity {
                 + "if(vp)vp.content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no';"
                 + "var st=document.getElementById('gc-live-cinema');"
                 + "if(!st && document.head){st=document.createElement('style');st.id='gc-live-cinema';document.head.appendChild(st);}"
-                + "if(st){st.textContent='html,body{margin:0!important;padding:0!important;width:100vw!important;min-width:0!important;max-width:100vw!important;overflow-x:hidden!important;background:#0e1015!important;box-sizing:border-box!important}"
+                + "if(st){st.textContent='html,body{margin:0!important;padding:0!important;width:100vw!important;min-width:0!important;max-width:100vw!important;overflow-x:hidden!important;background:#0a0b0e!important;color:#f5f5f7!important;box-sizing:border-box!important}"
                 + ".fullscreen-left,.full-screen-left,.activity-sidebar,.left-sidebar,.left-panel,.sidebar-container,.course-sidebar,.mobile-tip,.browser-tip,.browser-warning,.unsupported-browser,.not-support-tip,[class*=ai-assistant],[class*=chatbot],[class*=robot-float],[class*=ai-robot],[class*=float-robot],[id*=ai-chat],[id*=robot]{display:none!important;width:0!important;visibility:hidden!important;pointer-events:none!important}"
-                + ".fullscreen-right,.full-screen-right,.activity-right,.full-screen-mode-main,.full-screen-mode-content,.learning-activity-content,.activity-content,.activity-body,.live-activity-body,.classroom-live,.live-detail,.live-container{width:100%!important;max-width:100vw!important;min-width:0!important;margin-left:0!important;margin-right:0!important;left:0!important;right:0!important;flex:none!important;box-sizing:border-box!important}"
+                + ".fullscreen-right,.full-screen-right,.activity-right,.full-screen-mode-main,.full-screen-mode-content,.learning-activity-content,.activity-content,.activity-body,.live-activity-body,.classroom-live,.live-detail,.live-container{width:100%!important;max-width:100vw!important;min-width:0!important;margin-left:0!important;margin-right:0!important;left:0!important;right:0!important;flex:none!important;background:#0a0b0e!important;box-sizing:border-box!important}"
+                + "#gc-video-portal{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:56.25vw!important;min-height:205px!important;background:#000!important;z-index:2147483000!important;display:flex!important;align-items:center!important;justify-content:center!important}"
+                + "#gc-video-portal video,#gc-video-portal iframe{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;border:0!important;object-fit:contain!important;background:#000!important}"
                 + "video{width:100%!important;max-width:100vw!important;height:auto!important;min-height:205px!important;max-height:60vw!important;aspect-ratio:16/9!important;object-fit:contain!important;background:#000!important}';}"
                 + "function isDarkBg(bg){"
                 + "  var m=String(bg||'').match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);"
-                + "  if(!m)return false;"
-                + "  var a=m[4]===undefined?1:parseFloat(m[4]);"
+                + "  if(!m)return false;var a=m[4]===undefined?1:parseFloat(m[4]);"
                 + "  return a>0.7 && (+m[1])<34 && (+m[2])<34 && (+m[3])<34;"
                 + "}"
                 + "function hideEl(el){"
@@ -934,13 +1780,11 @@ public class LivePlayerActivity extends Activity {
                 + "  el.style.setProperty('pointer-events','none','important');"
                 + "}"
                 + "function expandChain(anchor){"
-                + "  var vw=window.innerWidth||390;"
-                + "  var cur=anchor,guard=0;"
+                + "  var vw=window.innerWidth||390;var cur=anchor,guard=0;"
                 + "  while(cur && cur!==document.documentElement && guard++<60){"
                 + "    cur.setAttribute('data-gc-keep','1');"
                 + "    if(cur!==document.body){"
-                + "      var r=cur.getBoundingClientRect();"
-                + "      var cs=getComputedStyle(cur);"
+                + "      var r=cur.getBoundingClientRect();var cs=getComputedStyle(cur);"
                 + "      var isTinyRow=(r.height>0 && r.height<68 && /主讲人|活动时间|地点|活动类型|Host|Time|Location/.test(cur.innerText||''));"
                 + "      if(!isTinyRow){"
                 + "        cur.style.setProperty('width','100%','important');"
@@ -952,89 +1796,58 @@ public class LivePlayerActivity extends Activity {
                 + "        cur.style.setProperty('right','0','important');"
                 + "        cur.style.setProperty('float','none','important');"
                 + "        cur.style.setProperty('flex','none','important');"
-                + "        cur.style.setProperty('flex-basis','auto','important');"
-                + "        cur.style.setProperty('grid-column','1 / -1','important');"
-                + "        cur.style.setProperty('transform','none','important');"
                 + "        cur.style.setProperty('box-sizing','border-box','important');"
-                + "        var pl=parseFloat(cs.paddingLeft)||0,pr=parseFloat(cs.paddingRight)||0;"
-                + "        if(pl>20||pr>20){cur.style.setProperty('padding-left','0','important');cur.style.setProperty('padding-right','0','important');}"
-                + "        if((cs.display==='grid'||cs.display==='flex'||cs.display==='inline-flex'||cs.display==='table'||cs.display==='table-row'||cs.display==='table-cell') && r.height>78){"
-                + "          if(!/control|bar|toolbar|btn|progress/i.test(String(cur.className||''))){"
-                + "            cur.style.setProperty('display','block','important');"
-                + "            cur.style.setProperty('grid-template-columns','1fr','important');"
-                + "          }"
-                + "        }"
-                + "      }"
-                + "      var parent=cur.parentElement;"
-                + "      if(parent && parent!==document.body){"
-                + "        var sibs=parent.children;"
-                + "        for(var s=0;s<sibs.length;s++){"
-                + "          var sb=sibs[s];"
-                + "          if(sb===cur||sb.getAttribute('data-gc-keep')==='1'||sb.querySelector('[data-gc-keep=\"1\"],video,iframe'))continue;"
-                + "          var sr=sb.getBoundingClientRect();"
-                + "          var stxt=(sb.innerText||'').trim();"
-                + "          if(sb.tagName==='ASIDE'||sb.tagName==='NAV'||(sr.height>200 && sr.width>40 && sr.width<360 && (sr.left<=24 || sr.right>=vw-24))||/Back to content|返回课程|返回目录|课程目录/.test(stxt)){"
-                + "            hideEl(sb);"
-                + "          }"
-                + "        }"
                 + "      }"
                 + "    }"
                 + "    cur=cur.parentElement;"
                 + "  }"
                 + "}"
+                + "function portalExtract(media){"
+                + "  if(!media||media.closest('#gc-video-portal'))return;"
+                + "  var r=media.getBoundingClientRect();"
+                + "  var vw=window.innerWidth||390;"
+                + "  if(r.width>10 && r.width<vw*0.86){"
+                + "    var p=document.getElementById('gc-video-portal');"
+                + "    if(!p){p=document.createElement('div');p.id='gc-video-portal';document.body.appendChild(p);}"
+                + "    p.innerHTML='';p.appendChild(media);"
+                + "    if(media.tagName==='VIDEO'){media.controls=true;media.playsInline=true;}"
+                + "    document.body.style.setProperty('padding-top','calc(56.25vw + 12px)','important');"
+                + "  }"
+                + "}"
                 + "function cleanDom(){"
                 + "  var vw=window.innerWidth||390,vh=window.innerHeight||800;"
                 + "  var h169=Math.max(205,Math.round(vw*9/16));"
-                + "  var els=document.querySelectorAll('div,aside,nav,section');"
-                + "  for(var i=0;i<els.length;i++){"
-                + "    var el=els[i];"
-                + "    if(el.querySelector('video,iframe,.video-js,.prism-player'))continue;"
-                + "    var t=(el.innerText||'').trim();"
-                + "    if(!t||t.length>380)continue;"
-                + "    var r=el.getBoundingClientRect();"
-                + "    if(r.height>0 && r.height<150 && (t.indexOf('Please use computer browser')>-1||t.indexOf('请使用电脑浏览器')>-1)){hideEl(el);continue;}"
-                + "    if(r.left<=24 && r.width>80 && r.width<350 && r.height>220 && (t.indexOf('Back to content')>-1||t.indexOf('返回课程')>-1||t.indexOf('返回目录')>-1)){hideEl(el);}"
-                + "  }"
                 + "  var allFix=document.querySelectorAll('div,button,a,span,img,section,aside,figure,iframe');"
                 + "  for(var k=0;k<allFix.length;k++){"
                 + "    var fx=allFix[k];if(fx.querySelector && fx.querySelector('video'))continue;"
                 + "    var metaStr=String(fx.className||'')+' '+String(fx.id||'')+' '+String(fx.getAttribute('alt')||'')+' '+String(fx.getAttribute('title')||'');"
                 + "    if(/robot|ai-?assist|chatbot|xiaochang|smart-?qa|float-?ai/i.test(metaStr)){hideEl(fx);continue;}"
                 + "    var fcs=getComputedStyle(fx);"
-                + "    if(fcs.position==='fixed'){"
+                + "    if(fcs.position==='fixed' && fx.id!=='gc-video-portal'){"
                 + "      var fr=fx.getBoundingClientRect();"
                 + "      if(fr.width>=16 && fr.width<=170 && fr.height>=16 && fr.height<=170 && fr.bottom>=(vh-260) && fr.right>=(vw-160)){hideEl(fx);}"
                 + "    }"
                 + "  }"
-                + "  var anchors=[];"
-                + "  var mediaNodes=document.querySelectorAll('video,iframe,canvas,.video-js,.prism-player,.dplayer,.xgplayer,.player-container,[class*=live-player],[class*=video-box],[class*=live-video]');"
+                + "  var mediaNodes=document.querySelectorAll('video,iframe,.video-js,.prism-player,.dplayer,.xgplayer,.player-container,[class*=live-player]');"
                 + "  for(var m=0;m<mediaNodes.length;m++){"
-                + "    var mn=mediaNodes[m];anchors.push(mn);"
+                + "    var mn=mediaNodes[m];"
+                + "    if(mn.tagName==='VIDEO'||(mn.tagName==='IFRAME'&&/live|player|video|stream|play/i.test(mn.src||''))){portalExtract(mn);}"
                 + "    mn.style.setProperty('width','100%','important');"
                 + "    mn.style.setProperty('max-width','100vw','important');"
                 + "    mn.style.setProperty('height',h169+'px','important');"
-                + "    mn.style.setProperty('max-height',Math.round(vw*0.64)+'px','important');"
-                + "    mn.style.setProperty('min-height','200px','important');"
+                + "    expandChain(mn);"
                 + "  }"
                 + "  var allBlocks=document.querySelectorAll('div,section,table,ul,dl');"
                 + "  for(var b=0;b<allBlocks.length;b++){"
-                + "    var blk=allBlocks[b];"
-                + "    var br=blk.getBoundingClientRect();"
+                + "    var blk=allBlocks[b];var br=blk.getBoundingClientRect();"
                 + "    if(br.height>=160 && br.width>=40 && br.width<vw*0.86 && isDarkBg(getComputedStyle(blk).backgroundColor)){"
-                + "      blk.style.setProperty('width','100%','important');"
-                + "      blk.style.setProperty('height',h169+'px','important');"
-                + "      blk.style.setProperty('max-height',Math.round(vw*0.64)+'px','important');"
-                + "      anchors.push(blk);"
+                + "      blk.style.setProperty('width','100%','important');blk.style.setProperty('height',h169+'px','important');expandChain(blk);"
                 + "    }"
                 + "    var bt=(blk.innerText||'').trim();"
                 + "    if(bt.length>4 && bt.length<900 && (bt.indexOf('主讲人')>-1||bt.indexOf('活动时间')>-1||bt.indexOf('活动类型')>-1||bt.indexOf('Host')>-1)){"
-                + "      anchors.push(blk);"
-                + "      blk.style.setProperty('overflow','visible','important');"
-                + "      blk.style.setProperty('white-space','normal','important');"
-                + "      blk.style.setProperty('word-break','break-word','important');"
+                + "      expandChain(blk);blk.style.setProperty('overflow','visible','important');blk.style.setProperty('white-space','normal','important');"
                 + "    }"
                 + "  }"
-                + "  for(var a=0;a<anchors.length;a++){expandChain(anchors[a]);}"
                 + "  var vids=document.querySelectorAll('video,source');"
                 + "  var hasV=false,playing=false;"
                 + "  for(var j=0;j<vids.length;j++){"
@@ -1052,49 +1865,16 @@ public class LivePlayerActivity extends Activity {
                 + "    if((mh||mt||mr||mk) && window.GlassLiveBridge){window.GlassLiveBridge.onMetaFound(mh,mt,mr,mk);}"
                 + "  }catch(e){}"
                 + "}"
-                + "window.__GC_LIVE_RUN__=cleanDom;"
-                + "cleanDom();"
+                + "window.__GC_LIVE_RUN__=cleanDom;cleanDom();"
                 + "if(!window.__GC_LIVE_OBS__){"
-                + "  window.__GC_LIVE_OBS__=1;"
-                + "  var raf=0;"
+                + "  window.__GC_LIVE_OBS__=1;var raf=0;"
                 + "  var sched=function(){if(raf)return;raf=requestAnimationFrame(function(){raf=0;try{window.__GC_LIVE_RUN__();}catch(e){}});};"
-                + "  var obs=new MutationObserver(sched);"
-                + "  obs.observe(document.documentElement,{childList:true,subtree:true});"
-                + "  window.addEventListener('hashchange',sched);"
-                + "  window.addEventListener('resize',sched);"
+                + "  var obs=new MutationObserver(sched);obs.observe(document.documentElement,{childList:true,subtree:true});"
+                + "  window.addEventListener('hashchange',sched);window.addEventListener('resize',sched);"
                 + "  var ticks=0;var iv=setInterval(function(){try{window.__GC_LIVE_RUN__();}catch(e){}if(++ticks>=24)clearInterval(iv);},650);"
                 + "}"
                 + "})();";
         try { view.evaluateJavascript(js, null); } catch (Throwable ignored) { }
-    }
-
-    private void openInWebView(final String targetUrl) {
-        if (isNativeFullscreen) toggleNativeFullscreen();
-        showingNativeVideo = false;
-        if (nativeShell != null) nativeShell.setVisibility(View.GONE);
-        if (videoView != null) {
-            try { videoView.stopPlayback(); } catch (Throwable ignored) { }
-        }
-        ensureWebView();
-        web.onResume();
-        web.setVisibility(View.VISIBLE);
-        updateModeBarBtn();
-        updateWebStatusText();
-        scheduleNoStreamHint();
-        String existing = web.getUrl();
-        boolean alreadyLoaded = existing != null && !existing.isEmpty() && !"about:blank".equals(existing);
-        if (alreadyLoaded) {
-            loadingBar.setVisibility(View.GONE);
-            try {
-                web.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){try{m.muted=false;}catch(e){}})", null);
-            } catch (Throwable ignored) { }
-            injectStreamSniffer(web);
-            injectCinemaReflow(web);
-        } else if (targetUrl != null && !targetUrl.isEmpty()) {
-            loadingBar.setVisibility(View.VISIBLE);
-            syncCookiesToHost(targetUrl);
-            web.loadUrl(targetUrl, buildAuthHeaders());
-        }
     }
 
     private void exitCustomFullscreen() {
@@ -1145,9 +1925,7 @@ public class LivePlayerActivity extends Activity {
                     if (!trimmed.isEmpty()) cm.setCookie(origin, trimmed + "; Path=/");
                 }
             }
-            if (!sessionId.isEmpty()) {
-                cm.setCookie(origin, "session=" + sessionId + "; Path=/");
-            }
+            if (!sessionId.isEmpty()) cm.setCookie(origin, "session=" + sessionId + "; Path=/");
             cm.setCookie(origin, "lang=zh-CN; Path=/");
             cm.flush();
         } catch (Throwable ignored) { }
@@ -1172,7 +1950,7 @@ public class LivePlayerActivity extends Activity {
         b.setBackgroundColor(Color.TRANSPARENT);
         b.setMinimumWidth(0);
         b.setMinWidth(0);
-        b.setPadding(dp(9), dp(4), dp(9), dp(4));
+        b.setPadding(dp(8), dp(4), dp(8), dp(4));
         return b;
     }
 
@@ -1183,36 +1961,27 @@ public class LivePlayerActivity extends Activity {
         return b;
     }
 
-    private int getStatusBarHeight() {
-        try {
-            int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
-            if (resId > 0) return getResources().getDimensionPixelSize(resId);
-        } catch (Throwable ignored) { }
-        return dp(28);
+    private Button makeTabPill(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(12.5f);
+        UiChrome.stylePill(b, false, true);
+        return b;
+    }
+
+    private static String formatMs(int ms) {
+        int totalSec = Math.max(0, ms / 1000);
+        int h = totalSec / 3600;
+        int m = (totalSec % 3600) / 60;
+        int s = totalSec % 60;
+        if (h > 0) return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+        return String.format(Locale.US, "%02d:%02d", m, s);
     }
 
     private static String safeStr(String s) { return s == null ? "" : s.trim(); }
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
-    }
-
-    @Override
-    @SuppressWarnings("deprecation")
-    public void onBackPressed() {
-        if (isNativeFullscreen) {
-            toggleNativeFullscreen();
-            return;
-        }
-        if (customView != null) {
-            exitCustomFullscreen();
-            return;
-        }
-        if (!showingNativeVideo && web != null && web.canGoBack()) {
-            web.goBack();
-            return;
-        }
-        super.onBackPressed();
     }
 
     private PictureInPictureParams buildPipParams() {
@@ -1264,16 +2033,15 @@ public class LivePlayerActivity extends Activity {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         inPipMode = isInPictureInPictureMode;
         if (topBar != null) topBar.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
-        if (nativeCtrlScroll != null) nativeCtrlScroll.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
-        if (nativeInfoScroll != null) nativeInfoScroll.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
+        if (workbenchSegBar != null) workbenchSegBar.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
+        if (workbenchBody != null) workbenchBody.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
+        if (cinemaOverlay != null) cinemaOverlay.setVisibility(isInPictureInPictureMode ? View.GONE : (overlayVisible ? View.VISIBLE : View.GONE));
+        if (dualCamBox != null && dualCamEnabled) dualCamBox.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
         if (webStatusBar != null) {
-            webStatusBar.setVisibility(isInPictureInPictureMode ? View.GONE : (showingNativeVideo ? View.GONE : View.VISIBLE));
+            webStatusBar.setVisibility(isInPictureInPictureMode ? View.GONE : (showingWebFallback ? View.VISIBLE : View.GONE));
         }
-        if (isInPictureInPictureMode) {
-            registerPipReceiver();
-        } else {
-            unregisterPipReceiver();
-        }
+        if (isInPictureInPictureMode) registerPipReceiver();
+        else unregisterPipReceiver();
     }
 
     private void registerPipReceiver() {
@@ -1284,16 +2052,11 @@ public class LivePlayerActivity extends Activity {
                 if (intent == null) return;
                 String cmd = intent.getStringExtra(EXTRA_PIP_CMD);
                 if ("rew".equals(cmd)) {
-                    if (showingNativeVideo && videoView != null) {
-                        int pos = Math.max(0, videoView.getCurrentPosition() - 15000);
-                        videoView.seekTo(pos);
-                    } else if (web != null) {
-                        web.evaluateJavascript("var v=document.querySelector('video');if(v)v.currentTime=Math.max(0,v.currentTime-15);", null);
-                    }
+                    if (showingNativeVideo && videoView != null) seekRelative(-15000);
+                    else if (web != null) web.evaluateJavascript("var v=document.querySelector('video');if(v)v.currentTime=Math.max(0,v.currentTime-15);", null);
                 } else if ("toggle".equals(cmd)) {
                     if (showingNativeVideo && videoView != null) {
-                        if (videoView.isPlaying()) videoView.pause();
-                        else videoView.start();
+                        toggleNativePlayPause();
                         if (Build.VERSION.SDK_INT >= 26 && inPipMode) {
                             try { setPictureInPictureParams(buildPipParams()); } catch (Throwable ignored) { }
                         }
@@ -1304,11 +2067,8 @@ public class LivePlayerActivity extends Activity {
             }
         };
         IntentFilter f = new IntentFilter(ACTION_PIP_CONTROL);
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(pipControlReceiver, f, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(pipControlReceiver, f);
-        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(pipControlReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(pipControlReceiver, f);
     }
 
     private void unregisterPipReceiver() {
@@ -1319,8 +2079,34 @@ public class LivePlayerActivity extends Activity {
     }
 
     @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (isNativeFullscreen) {
+            toggleNativeFullscreen();
+            return;
+        }
+        if (customView != null) {
+            exitCustomFullscreen();
+            return;
+        }
+        if (showingWebFallback && web != null && web.canGoBack()) {
+            web.goBack();
+            return;
+        }
+        if (showingWebFallback) {
+            userForcedWeb = false;
+            showNativeStage();
+            if (!detectedStreams.isEmpty()) openNativeVideo(currentStreamIdx);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
     protected void onDestroy() {
         unregisterPipReceiver();
+        stopProgressTicker();
+        stopDualCam();
         mainHandler.removeCallbacksAndMessages(null);
         if (videoView != null) {
             try { videoView.stopPlayback(); } catch (Throwable ignored) { }
